@@ -22,8 +22,8 @@
 ## Panel dosen
 
 - Dosen mengakses panel dengan kode admin tanpa username atau email.
-- Panel mencakup sesi, rekap kehadiran, koreksi kehadiran dengan alasan wajib, dan ekspor CSV.
-- Daftar peserta dan rekap kehadiran diperbarui secara realtime tanpa muat ulang halaman manual.
+- Panel mencakup pembuatan dan penutupan sesi, rekap kehadiran, koreksi kehadiran dengan alasan wajib, ekspor CSV, dan **Kunci panel** untuk mengakhiri akses admin.
+- Pilihan mahasiswa, pilihan sesi, dan rekap kehadiran diperbarui secara realtime tanpa muat ulang halaman manual.
 
 ## Penyimpanan dan persetujuan
 
@@ -32,5 +32,7 @@
 - Pendaftaran membentuk voiceprint dari embedding. Pelatihan model berada di luar proses pendaftaran.
 
 ## Referensi model
+
+Gunakan baseline dari audit model dengan threshold yang sama dan tanpa training tambahan. [Audit model](model-audit.md)
 
 [VoiceAttend di Hugging Face Spaces](https://huggingface.co/spaces/Aozoraa/voiceattend)

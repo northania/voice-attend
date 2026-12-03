@@ -1,0 +1,16 @@
+# Rencana implementasi VoiceAttend
+
+Tahap berikut dikerjakan berurutan dengan data uji rekaan. Jalankan pengujian tiap tahap sebelum mulai integrasi berikutnya. Dokumen ini menetapkan rencana. Pengerjaan kode, migration, dan koneksi ke proyek Supabase dimulai pada tugas implementasi yang terpisah.
+
+| Tahap | Lingkup | Pemeriksaan kelulusan |
+| --- | --- | --- |
+| 1 · Pondasi HTTP | Susun pemisahan API, layanan model, penyimpanan, dan frontend. Tetapkan format respons, validasi, clock database yang dapat dikendalikan saat tes, dan health. | Health 200/503, input rusak mendapat envelope galat, dan secret tidak muncul dalam respons atau log. |
+| 2 · Skema dan waktu | Buat skema PostgreSQL di lingkungan pengujian, repository untuk sesi/mahasiswa, query peserta/rekap, dan mekanisme idempotensi. | Constraint NIM/pasangan kehadiran berlaku. Uji tepat saat buka/akhir, zona WIB, pendaftaran sebelum/dalam/setelah sesi, penutupan manual, dan pendaftaran bersamaan dengan penutupan. |
+| 3 · Akses panel dan sesi | Tambahkan buka/cek/kunci akses, cookie, API baca dan tulis sesi, serta halaman akses dan pembuatan sesi. | Kode valid membuka panel, kode salah ditolak, expiry dan Kunci panel mencabut akses. Pembuatan dan penutupan idempoten. Daftar publik tidak berisi data admin. |
+| 4 · Kualitas audio dan adapter model | Implementasikan decode dan pemeriksaan kualitas lengkap. Bangun adapter SpeechBrain dan uji aturan keputusan dari audit pada data sintetis/fixture yang disetujui. | Uji format rusak, ukuran dan durasi batas, kualitas gagal, embedding 192, serta skor/margin tepat di sekitar 0,20/0,30/0,05. Output kualitas terpisah dari hasil model. |
+| 5 · Pendaftaran | Integrasikan profil, persetujuan, tiga objek privat, finalisasi atomik database, pembersihan objek yatim, dan halaman pendaftaran. | Sukses muncul di pemilih mahasiswa. Kegagalan pada masing-masing upload/DB, commit tak terkonfirmasi, crash, atau NIM serentak tidak menghasilkan profil parsial maupun penghapusan objek yang sah. Replay sukses tidak mengulang pendaftaran. |
+| 6 · Verifikasi absensi | Tambahkan admission dan hasil model/kehadiran, metadata percobaan, cleanup file, serta halaman Pilih sesi, Rekam, dan Hasil. | Uji kualitas gagal versus TOLAK/ULANGI, HADIR hanya tampil tersimpan setelah commit, retry identik, konkurensi satu kehadiran, hasil melewati batas setelah admission, dan cleanup di semua jalur. |
+| 7 · Rekap, koreksi, CSV | Tambahkan panel rekap/detail, audit koreksi beralasan, dan unduhan CSV. | Peserta tanpa catatan muncul Belum hadir. Pendaftar setelah tutup tidak masuk rekap/CSV lama. Uji koreksi membuat catatan, koreksi bersamaan dengan verifikasi, ekspor aman, dan 401 untuk akses publik. |
+| 8 · Realtime dan uji alur lengkap | Hubungkan invalidasi setelah commit ke SSE publik/admin dan refetch UI, lalu uji alur dari pendaftaran hingga ekspor. | Dua browser memperbarui pilihan mahasiswa, sesi, dan rekap. Uji race fetch awal, reconnect, batas jadwal tanpa tulis database, kehilangan notifikasi, serta penguncian panel saat stream aktif. |
+
+Acuan tahap implementasi ada di [desain database](database.md), [kontrak API](api-contract.md), [integrasi frontend](frontend-integration.md), dan [audit model](model-audit.md).

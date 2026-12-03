@@ -10,13 +10,15 @@
 | Peserta sesi | Rekap mencakup peserta yang terdaftar saat sesi dibuka dan yang menyelesaikan pendaftaran saat sesi berjalan. Pendaftaran setelah sesi selesai tidak memengaruhi rekap sesi lama. |
 | Penyimpanan | Supabase Storage privat menyimpan tiga audio pendaftaran selama proyek demo untuk eksperimen model. Supabase PostgreSQL menyimpan metadata, lokasi file, persetujuan, dan voiceprint. Persetujuan menjelaskan eksperimen tersebut. Pendaftaran menggunakan model pretrained untuk membentuk voiceprint. |
 | Pencatatan | Satu catatan kehadiran per mahasiswa per sesi. Metadata percobaan verifikasi dicatat terpisah dan audio absensi dihapus setelah diproses. |
-| Panel dosen | Akses melalui kode admin. Panel menyediakan sesi, rekap, koreksi dengan alasan wajib, dan ekspor CSV. |
-| Realtime | Daftar peserta dan rekap diperbarui tanpa muat ulang manual. Mekanisme realtime dan rincian kontrak API dirancang pada tahap berikutnya. |
+| Panel dosen | Akses melalui kode admin. Panel menyediakan pembuatan dan penutupan sesi, rekap, koreksi dengan alasan wajib, ekspor CSV, dan **Kunci panel**. |
+| Realtime | Pilihan mahasiswa, pilihan sesi, dan rekap diperbarui tanpa muat ulang manual melalui SSE backend. |
 
-## Pertanyaan yang memengaruhi skema atau kontrak API
+## Keputusan teknis desain
 
-- **Identitas sesi.** Apakah nomor pertemuan unik untuk seluruh demo atau boleh berulang pada tanggal berbeda? Ini menentukan aturan keunikan sesi.
-- **Penutupan sesi.** Apakah kontrol **Tutup sesi** pada PNG tetap dipakai untuk mengakhiri sesi sebelum jadwal? Waktu tutup efektif menentukan batas penambahan peserta ke rekap. Untuk verifikasi yang sedang diproses saat sesi berakhir, apakah penerimaan mengikuti waktu kirim atau waktu hasil diproses?
-- **Koreksi kehadiran.** Status apa yang bisa ditetapkan dosen, dan apakah peserta berstatus **Belum hadir** tanpa catatan kehadiran bisa langsung dikoreksi melalui panel? Ini menentukan nilai status dan apakah operasi koreksi perlu membuat catatan atau hanya mengubahnya.
+- **Identitas sesi.** Nomor pertemuan unik per tanggal WIB. UUID menjadi identitas API agar nomor dapat dipakai kembali pada tanggal berbeda.
+- **Batas sesi.** Backend memakai waktu database dan interval awal inklusif, akhir eksklusif. Dosen bisa menutup sesi aktif lebih awal. Permintaan verifikasi yang sudah diterima backend selama sesi aktif boleh selesai setelah sesi ditutup. Batas akhir efektif menentukan peserta rekap, termasuk saat sesi berakhir lebih awal.
+- **Koreksi kehadiran.** Dosen dapat menetapkan **HADIR** atau **TIDAK_HADIR**, termasuk membuat catatan untuk peserta **Belum hadir**. Alasan wajib dicatat. Hasil verifikasi otomatis tidak menimpa koreksi manual.
+- **Baseline model.** Gunakan model pretrained dan threshold pada audit. Desain memakai pemeriksaan kualitas UI yang diaudit untuk semua unggahan. Training berada di luar cakupan.
+- **Kunci panel.** Cabut sesi admin pada server dan hapus cookie akses. Frontend menghentikan akses admin dan stream rekap.
 
-Lihat [persyaratan MVP](requirements.md), [alur wireframe](page-flows.md), dan [audit model](model-audit.md).
+Rincian tersedia dalam [database](database.md), [kontrak API](api-contract.md), dan [integrasi frontend](frontend-integration.md).

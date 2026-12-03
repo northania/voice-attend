@@ -18,13 +18,13 @@ Dokumen ini meninjau delapan PNG kiriman pengguna. Alur di bawah mengikuti [pers
 
 - **Fungsi dan input.** Pilih identitas terdaftar dari pencarian nama/NIM dan pilih sesi berdasarkan nomor pertemuan dan tanggal.
 - **Output dan perpindahan.** Tampilkan Deep Learning dan R.501 secara statis, serta pertemuan, tanggal, rentang waktu WIB, dan status sesi dari backend. **Lanjut ke rekaman** membuka **Rekam suara** dengan identitas dan sesi terpilih. **Daftar suara** membuka 02a. **Kembali** menuju Beranda.
-- **State gagal.** Identitas belum dipilih atau tidak ditemukan, daftar mahasiswa atau sesi gagal dimuat, atau sesi belum dibuka, sudah ditutup, atau berubah setelah dipilih. Daftar peserta diperbarui secara realtime tanpa muat ulang manual.
+- **State gagal.** Identitas belum dipilih atau tidak ditemukan, daftar mahasiswa atau sesi gagal dimuat, atau sesi belum dibuka, sudah ditutup, atau berubah setelah dipilih. Pilihan mahasiswa dan sesi diperbarui secara realtime tanpa muat ulang manual.
 
 ## 03. Rekam suara
 
 - **Fungsi dan input.** Tampilkan identitas terpilih dan ringkasan sesi dengan Deep Learning dan R.501 sebagai informasi statis. Mahasiswa merekam atau mengunggah satu klip, dengan opsi putar ulang dan rekam ulang. Wireframe menampilkan panduan durasi 2–30 detik dan prompt enam angka bebas.
 - **Output dan perpindahan.** Tampilkan durasi, bentuk gelombang, dan hasil pemeriksaan kualitas. **Rekaman diterima** menandakan klip siap dikirim. **Kirim untuk verifikasi** memproses klip dan menuju **Hasil verifikasi**. **Kembali** membuka pilihan identitas dan sesi. Rekaman absensi dihapus setelah diproses.
-- **State gagal.** Identitas/sesi tidak tersedia, mikrofon ditolak atau tidak tersedia, unggahan belum selesai atau gagal, audio rusak atau kualitas tidak cukup, sesi ditutup sebelum kirim, atau layanan pemrosesan gagal. Sediakan rekam ulang atau kembali sesuai penyebab. Enam angka bebas pada gambar adalah panduan ucapan. Perlakuan verifikasi yang sedang diproses saat sesi ditutup dicatat di [keputusan desain](decisions.md).
+- **State gagal.** Identitas/sesi tidak tersedia, mikrofon ditolak atau tidak tersedia, unggahan belum selesai atau gagal, audio rusak atau kualitas tidak cukup, sesi ditutup sebelum kirim, atau layanan pemrosesan gagal. Sediakan rekam ulang atau kembali sesuai penyebab. Enam angka bebas pada gambar adalah panduan ucapan. Verifikasi yang diterima selama sesi aktif boleh selesai setelah sesi tutup.
 
 ## 04. Hasil verifikasi
 
@@ -41,7 +41,7 @@ Dokumen ini meninjau delapan PNG kiriman pengguna. Alur di bawah mengikuti [pers
 ## 06. Panel dosen
 
 - **Fungsi dan input.** Pilih sesi pertemuan, cari berdasarkan nama atau NIM, serta pilih mahasiswa, status baru, dan alasan wajib untuk koreksi.
-- **Output dan perpindahan.** Tampilkan Deep Learning dan R.501 secara statis, status sesi, jadwal dalam WIB, serta tabel berisi NIM, nama, status, waktu, dan aksi. **Ekspor CSV** mengunduh rekap sesi. Wireframe juga menampilkan **Tutup sesi**, **Detail**, dan **Tinjau**. Detail/tinjau mengacu ke baris terpilih. Tampilan detail tersendiri tidak digambar. Simpan mencatat perubahan status dan alasan, lalu memperbarui rekap secara realtime tanpa muat ulang halaman. **Buat sesi baru** membuka 07, dan **Keluar** mengakhiri akses panel.
+- **Output dan perpindahan.** Tampilkan Deep Learning dan R.501 secara statis, status sesi, jadwal dalam WIB, serta tabel berisi NIM, nama, status, waktu, dan aksi. **Ekspor CSV** mengunduh rekap sesi. Wireframe juga menampilkan **Tutup sesi**, **Detail**, dan **Tinjau**. Detail/tinjau mengacu ke baris terpilih. Tampilan detail tersendiri tidak digambar. Simpan mencatat perubahan status dan alasan, lalu memperbarui rekap secara realtime tanpa muat ulang halaman. **Buat sesi baru** membuka 07, dan **Kunci panel** mencabut sesi admin dan mengembalikan pengguna ke **Akses dosen**.
 - **State gagal.** Akses berakhir, sesi kosong, pencarian tanpa hasil, daftar gagal dimuat atau diperbarui, status belum dipilih, alasan kosong, koreksi gagal, sesi sudah berubah, atau ekspor gagal. Rekap dan CSV memakai daftar peserta sesi yang sama. Daftar mencakup mahasiswa terdaftar saat sesi dibuka dan pendaftar yang berhasil selama sesi berlangsung. Pendaftaran setelah sesi selesai tidak menambah baris pada rekap atau ekspor sesi lama.
 
 ## 07. Buat sesi baru
@@ -64,4 +64,4 @@ Tampilkan **Ruangan: R.501** dan **Mata kuliah: Deep Learning** sebagai teks sta
 | 06 · Panel dosen | Ganti dropdown **Kelas** dengan informasi tetap Deep Learning dan R.501. Pertahankan pemilihan sesi pertemuan. |
 | 07 · Buat sesi baru | Hapus dropdown **Kelas**. Tampilkan Deep Learning dan R.501 secara statis. Form berisi nomor pertemuan, tanggal, serta jam mulai dan selesai. |
 
-Halaman **05 · Akses dosen** tetap menggunakan kode admin. Aksi **Tutup sesi** pada PNG 06 masih memerlukan keputusan tentang penutupan sebelum jadwal.
+Halaman **05 · Akses dosen** tetap menggunakan kode admin. Pada PNG 06, aksi **Tutup sesi** mengakhiri sesi aktif sebelum jadwal, dan tombol **Keluar** diubah menjadi **Kunci panel**.
