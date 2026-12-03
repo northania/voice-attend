@@ -221,3 +221,64 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Python
+*.py[cod]
+
+# Node.js
+node_modules/
+.next/
+.nuxt/
+.output/
+coverage/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Environment dan virtual environment
+.env.*
+!.env.example
+.venv/
+virtualenv/
+
+# Rekaman pribadi dan voiceprint
+recordings/
+private_recordings/
+private-recordings/
+voiceprints/
+voiceprint/
+*.voiceprint
+*.wav
+*.webm
+*.mp3
+*.m4a
+*.ogg
+*.opus
+*.flac
+*.aac
+*.aif
+*.aiff
+*.wma
+*.amr
+*.caf
+*.pcm
+
+# Cache model
+.cache/
+model_cache/
+model-cache/
+hf_cache/
+hf-cache/
+huggingface_cache/
+huggingface-cache/
+transformers_cache/
+
+# Unggahan sementara
+uploads/
+temp_uploads/
+temp-uploads/
+tmp_uploads/
+tmp-uploads/
+tmp/
+temp/
