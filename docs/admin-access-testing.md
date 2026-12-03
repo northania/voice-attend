@@ -36,6 +36,32 @@ Buka CMD kedua dari root checkout. Perintah ini meminta kode dengan input tersem
 
 Dengan kode benar dan database siap, hasilnya berurutan `401, 422, 200, 200, 204, 401, 204`. **Buka 200** membuat satu sesi admin di Supabase. **Cek 200** memakai cookie sesi, **Kunci 204** mencabut sesi dan menghapus cookie, lalu **Setelah kunci 401** mengonfirmasi panel tidak dapat diakses. Ulangi dengan kode yang keliru untuk melihat **Buka 401**. Jika `ADMIN_CODE` kosong, **Buka 503**. Jalankan dari CMD interaktif dan masukkan kode hanya saat prompt tersembunyi muncul.
 
+### Alternatif tanpa `getpass`
+
+Jika prompt tersembunyi tidak berfungsi di terminal, jalankan perintah ini dari root checkout di CMD kedua. `Settings.load()` membaca `ADMIN_CODE` dari `backend\.env` jika variabel proses tidak diatur. Pastikan backend dan CMD pengujian memakai kode dari file yang sama. Klien hanya mengirim kode ke backend loopback, menyimpan cookie di memori, dan mencetak status HTTP saja.
+
+```bat
+pushd backend
+..\.venv\Scripts\python.exe -c "import sys,httpx; from app.config import Settings; code=Settings.load().admin_code; code or sys.exit('ADMIN_CODE belum diisi'); base='http://127.0.0.1:8000'; path='/api/v1/admin/access'; c=httpx.Client(base_url=base,headers={'Origin':base},trust_env=False); print('Tanpa cookie',c.get(path).status_code); print('Kode kosong',c.post(path,json={'code':''}).status_code); print('Buka',c.post(path,json={'code':code}).status_code); print('Cek',c.get(path).status_code); print('Kunci',c.delete(path).status_code); print('Setelah kunci',c.get(path).status_code); print('Kunci ulang',c.delete(path).status_code); c.close()"
+popd
+```
+
+## Hasil uji manual yang dilaporkan pengguna
+
+Pengguna menjalankan pengujian pada laptop Windows dengan database Supabase remote yang sudah tersedia. Hasil ini dilaporkan oleh pengguna dan tidak dijalankan ulang di Codex Cloud.
+
+| Langkah | Status HTTP aktual |
+| --- | --- |
+| Tanpa cookie | 401 |
+| Kode kosong | 422 |
+| Buka | 200 |
+| Cek | 200 |
+| Kunci | 204 |
+| Setelah kunci | 401 |
+| Kunci ulang | 204 |
+
+## Tes otomatis
+
 Tes otomatis tanpa database remote dapat dijalankan dari root checkout yang sama.
 
 ```bat
