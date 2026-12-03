@@ -22,6 +22,7 @@ Dokumentasi interaktif tersedia di [Swagger UI](http://127.0.0.1:8000/docs).
 | `frontend/` | Folder untuk implementasi frontend. |
 | [docs/requirements.md](docs/requirements.md) | Aturan dan ruang lingkup MVP. |
 | [docs/decisions.md](docs/decisions.md) | Keputusan desain dan hal yang masih terbuka. |
+| [docs/supabase-setup.md](docs/supabase-setup.md) | Penerapan migration dan pembuatan bucket privat di Dashboard Supabase. |
 | [docs/database.md](docs/database.md) | ERD dan desain penyimpanan. |
 | [docs/api-contract.md](docs/api-contract.md) | Kontrak HTTP dan notifikasi realtime. |
 | [docs/frontend-integration.md](docs/frontend-integration.md) | Integrasi halaman dan state UI. |
