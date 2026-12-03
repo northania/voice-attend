@@ -79,6 +79,8 @@ class Settings:
             raise ValueError("SUPABASE_STORAGE_KEY harus berupa Secret key Supabase.")
 
         admin_code = values.get("ADMIN_CODE") or None
+        if admin_code and any(0xD800 <= ord(character) <= 0xDFFF for character in admin_code):
+            raise ValueError("ADMIN_CODE harus berupa teks UTF-8 yang valid.")
         if admin_code and (not admin_code.strip() or len(admin_code) > 128):
             raise ValueError("ADMIN_CODE harus berisi 1–128 karakter dan tidak boleh kosong.")
 
