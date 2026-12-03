@@ -71,8 +71,12 @@ class Settings:
             supabase_url = parse_origin("SUPABASE_URL", supabase_url.removesuffix("/"), ("https",))
 
         storage_key = values.get("SUPABASE_STORAGE_KEY") or None
-        if storage_key and any(character.isspace() for character in storage_key):
-            raise ValueError("SUPABASE_STORAGE_KEY tidak boleh berisi spasi.")
+        if storage_key and (
+            not storage_key.startswith("sb_secret_")
+            or len(storage_key) == len("sb_secret_")
+            or any(not 33 <= ord(character) <= 126 for character in storage_key)
+        ):
+            raise ValueError("SUPABASE_STORAGE_KEY harus berupa Secret key Supabase.")
 
         admin_code = values.get("ADMIN_CODE") or None
         if admin_code and (not admin_code.strip() or len(admin_code) > 128):

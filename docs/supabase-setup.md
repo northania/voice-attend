@@ -40,7 +40,7 @@ SELECT
 ```
 
 - Riwayat menampilkan satu baris versi `20261203000100` dengan nama `initial_voiceattend`.
-- Daftar menampilkan sembilan tabel aplikasi dengan `rowsecurity = true` dan satu tabel metadata `schema_migrations` yang hanya bisa diakses pemilik. Constraint mencakup PK, FK, NIM unik, `voice_profiles_embedding_valid`, PK gabungan kehadiran, `sessions_wib_date`, dan `api_operations_scope_key_unique`.
+- Daftar menampilkan sembilan tabel aplikasi dengan `rowsecurity = true` dan satu tabel metadata `schema_migrations` yang dikelola pemilik. Setelah provisioning login, kolom `version` juga dapat dibaca login tersebut. Constraint mencakup PK, FK, NIM unik, `voice_profiles_embedding_valid`, PK gabungan kehadiran, `sessions_wib_date`, dan `api_operations_scope_key_unique`.
 - Empat kolom pemeriksaan akses publik di atas bernilai `false`, dan `backend_schema_access` bernilai `true`.
 - Buka pengaturan **Data API** dan biarkan `voiceattend` di luar daftar **Exposed schemas**. Backend nantinya memakai koneksi PostgreSQL langsung dengan nama tabel lengkap seperti `voiceattend.students`. [Skema kustom Supabase](https://supabase.com/docs/guides/api/using-custom-schemas)
 
@@ -50,10 +50,42 @@ SELECT
 2. Isi nama persis `enrollment-audio`. Biarkan opsi **Public bucket** nonaktif, lalu klik **Create bucket**.
 3. Buka bucket yang baru dibuat dan periksa pengaturannya untuk memastikan akses publik nonaktif. Biarkan bucket kosong dan jangan tambahkan kebijakan baca/tulis untuk `anon` atau `authenticated` pada tahap ini. [Membuat bucket di Dashboard](https://supabase.com/docs/guides/storage/buckets/creating-buckets)
 
-## 5. Batas tahap ini
+## 5. Siapkan login PostgreSQL backend
 
-Migration memberi izin SQL terbatas kepada grup `voiceattend_backend` tanpa login. Pada tahap integrasi, buat login backend khusus yang menjadi anggota grup tersebut, tanpa kepemilikan tabel, superuser, atau `BYPASSRLS`. Gunakan login itu untuk `DATABASE_URL`; simpan akses `postgres` untuk migration. Skema privat, grants, dan RLS membatasi akses bersama-sama. Role yang memiliki `BYPASSRLS` dapat melewati kebijakan RLS jika diberi akses SQL.
+Jika project development sudah memiliki versi `20261203000100`, sembilan tabel aplikasi dengan RLS, dan bucket privat, lanjutkan di sini.
 
-Setelah skema dan bucket dibuat, backend masih belum tersambung. Driver dan pemeriksaan koneksi PostgreSQL, konfigurasi `DATABASE_URL`, `SUPABASE_URL`, `SUPABASE_STORAGE_KEY`, dan integrasi Storage masih berada di tahap berikutnya. Readiness aplikasi tetap belum konfirmasi. Tidak ada data mahasiswa, audio, atau fitur bisnis yang dibuat oleh setup ini. Saat kredensial digunakan nanti, masukkan hanya di konfigurasi server seperti `backend/.env`.
+1. Di **SQL Editor → New query**, pastikan project development yang benar dan gunakan role editor `postgres`, pemilik migration.
+2. Salin seluruh [template provisioning login backend](../supabase/provisioning/create_backend_login.sql), mulai `BEGIN;` sampai `COMMIT;`, ke editor. Ganti hanya placeholder `<GANTI_DENGAN_PASSWORD_KUAT>` dengan password acak minimal 32 karakter dari generator pengelola password. Gunakan huruf, angka, garis bawah, atau tanda hubung. Simpan password di pengelola password dan perlakukan teks query yang telah diisi sebagai rahasia.
+3. Jalankan sekali. Template memeriksa placeholder dan menolak login yang sudah ada tanpa mengganti password. Login `voiceattend_app` menerima hak grup `voiceattend_backend` tanpa superuser, kepemilikan tabel, atau `BYPASSRLS`. Ia mendapat izin membaca kolom `version` pada ledger agar readiness dapat memeriksa migration. Simpan role `postgres` untuk migration. Jangan simpan atau bagikan salinan query yang sudah berisi password.
 
-Status penerapan remote dilihat dari query versi di project Anda. Pengujian migration pada PostgreSQL lokal hanya memverifikasi skema dan hak akses SQL.
+## 6. Peroleh URI dan key untuk runtime
+
+1. Buka **Connect → Session pooler** di Dashboard Supabase. Salin templat URI dari Dashboard termasuk host, port `5432`, nama database, dan suffix `.<PROJECT-REF>`. Ganti nama login dari `postgres.<PROJECT-REF>` menjadi `voiceattend_app.<PROJECT-REF>` dan ganti placeholder password dengan password login backend. Nama database biasanya tetap `postgres`. Hasil lengkap adalah `DATABASE_URL`. [Dokumentasi koneksi PostgreSQL](https://supabase.com/docs/guides/database/connecting-to-postgres)
+2. Gunakan Session pooler untuk lingkungan Codex ini karena probe lokal tidak menemukan rute IPv6. Direct connection dapat dipakai oleh runtime yang memiliki konektivitas IPv6 atau project dengan add-on IPv4. Direct connection memakai login `voiceattend_app` tanpa suffix. Backend memakai pool lokal hingga empat koneksi dan mendukung Direct atau Session pooler, keduanya di port `5432` pada Supabase. Transaction pooler di port `6543` tidak dipakai. Keterjangkauan Session pooler dari runtime ini belum diuji ke project Anda. [Mode koneksi dan dukungan IP](https://supabase.com/docs/guides/database/connecting-to-postgres)
+3. Backend selalu memverifikasi sertifikat dan hostname PostgreSQL dengan `verify-full`. Jika CA yang diperlukan tidak ada di trust store runtime, unduh sertifikat CA melalui **Database Settings → SSL Configuration**, sediakan file itu pada mesin yang menjalankan backend, lalu tambahkan parameter `sslrootcert` berisi path file tersebut pada URI, dengan URL encoding bila diperlukan. [Konfigurasi TLS Supabase](https://supabase.com/docs/guides/platform/ssl-enforcement)
+4. Ambil **Project URL** HTTPS dari dialog **Connect** dan gunakan URL dasar tanpa path untuk `SUPABASE_URL`. Buka **Settings → API Keys** untuk memperoleh **Secret key** berawalan `sb_secret_` khusus backend, lalu gunakan sebagai `SUPABASE_STORAGE_KEY`. Readiness mengirim key lewat header `apikey` untuk membaca metadata bucket privat. Key publishable atau anon tidak sesuai. Secret key memiliki akses tinggi dan harus berada di sisi server. [Panduan API keys Supabase](https://supabase.com/docs/guides/getting-started/api-keys)
+
+| Variabel | Nilai yang disiapkan | Perlakuan |
+| --- | --- | --- |
+| `DATABASE_URL` | URI login backend, termasuk password | Rahasia |
+| `SUPABASE_URL` | Project URL HTTPS | Bukan kredensial |
+| `SUPABASE_STORAGE_KEY` | Secret key backend | Rahasia |
+
+Jangan kirim password, URI lengkap, atau Secret key melalui chat, commit, tangkapan layar, log, atau konfigurasi frontend.
+
+## 7. Konfirmasi secret tersedia bagi proses backend di Codex
+
+Pemeriksaan pada lingkungan Codex untuk tahap ini menemukan daftar secret dan variabel runtime kosong. Ketiga nama di atas juga belum tersedia pada proses runtime. Mekanisme UI yang bisa mengirim secret ke proses backend pada instance ini belum terverifikasi. Secret yang hanya tersedia ke setup script tidak cukup. Tunjukkan bagian pengaturan environment yang Anda lihat beserta labelnya, dengan semua nilai secret disembunyikan, sebelum mengikuti instruksi memasukkan kredensial. [Dokumentasi environment Codex](https://learn.chatgpt.com/docs/environments/cloud-environment#environment-variables-and-secrets)
+
+Setelah mekanisme runtime aman dikonfirmasi dan dikonfigurasi, verifikasi dari lingkungan yang akan menjalankan Uvicorn dengan pemeriksaan nama saja:
+
+```bash
+python - <<'CHECK_ENV'
+import os
+
+for name in ("DATABASE_URL", "SUPABASE_URL", "SUPABASE_STORAGE_KEY"):
+    print(f"{name}: {'tersedia' if os.environ.get(name) else 'belum tersedia'}")
+CHECK_ENV
+```
+
+Setelah proses aplikasi menerima ketiganya, `GET /api/v1/health` hanya mengembalikan HTTP 200 jika login dan versi PostgreSQL valid serta metadata bucket menunjukkan privat. Model tetap `not_checked`. Pemeriksaan ini tidak mengunggah atau menghapus objek. Enrollment, inference, absensi, panel dosen, dan realtime belum tersedia.

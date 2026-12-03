@@ -2,7 +2,7 @@
 
 Supabase PostgreSQL menyimpan data aplikasi. **R.501** dan **Deep Learning** adalah nilai tetap pada konfigurasi aplikasi dan tampilan. Tanggal sesi diturunkan dari waktu mulai dalam WIB untuk validasi dan penyimpanan; tidak ada entitas kelas atau mata kuliah.
 
-Sumber skema adalah [migration SQL awal](../supabase/migrations/20261203000100_initial_voiceattend.sql). Sembilan tabel aplikasi berada di skema privat `voiceattend`. Tabel tambahan `voiceattend.schema_migrations` hanya mencatat versi DDL untuk pemilik skema. Ikuti [panduan Supabase Dashboard](supabase-setup.md) untuk penerapan.
+Sumber skema adalah [migration SQL awal](../supabase/migrations/20261203000100_initial_voiceattend.sql). Sembilan tabel aplikasi berada di skema privat `voiceattend`. Tabel tambahan `voiceattend.schema_migrations` mencatat versi DDL. Pemilik skema mengelolanya, dan template provisioning memberi izin baca hanya pada kolom `version` kepada login runtime. Ikuti [panduan Supabase Dashboard](supabase-setup.md) untuk penerapan.
 
 ## ERD
 
@@ -58,6 +58,6 @@ Index tambahan: `students(registered_at,id)` untuk peserta, `sessions(starts_at)
 
 ## Akses
 
-- Browser mengakses API server. Pertahankan skema `voiceattend` di luar skema yang diekspos Data API. `PUBLIC`, `anon`, `authenticated`, dan `service_role` tidak mendapat grant skema, tabel, atau fungsi. Sembilan tabel domain mengaktifkan dan memaksa RLS dengan policy untuk grup `voiceattend_backend` saja. Grant SQL membatasi operasi dan kolom mutable grup tersebut. Fungsi trigger berjalan sebagai pemanggil dan hak eksekusinya dicabut dari role publik. Login backend khusus dibuat pada tahap integrasi sebagai anggota grup backend, tanpa kepemilikan tabel atau `BYPASSRLS`. Role `postgres` dicadangkan untuk migration.
+- Browser mengakses API server. Pertahankan skema `voiceattend` di luar skema yang diekspos Data API. `PUBLIC`, `anon`, `authenticated`, dan `service_role` tidak mendapat grant skema, tabel, atau fungsi. Sembilan tabel domain mengaktifkan dan memaksa RLS dengan policy untuk grup `voiceattend_backend` saja. Grant SQL membatasi operasi dan kolom mutable grup tersebut. Fungsi trigger berjalan sebagai pemanggil dan hak eksekusinya dicabut dari role publik. Login runtime `voiceattend_app` dibuat melalui template provisioning sebagai anggota grup backend, tanpa kepemilikan tabel atau `BYPASSRLS`. Role `postgres` dicadangkan untuk migration.
 - Publik mendapat proyeksi pilihan mahasiswa dan metadata sesi, serta hasil permintaan verifikasinya sendiri. Rekap, koreksi, riwayat percobaan, CSV, dan data admin hanya lewat API yang memvalidasi cookie aktif. Tidak ada endpoint browser untuk embedding, persetujuan tersimpan, file pendaftaran, atau kredensial Storage.
 - Bucket `enrollment-audio` privat dengan baca/tulis untuk backend, tanpa listing publik atau URL audio di API MVP. Audio absensi tidak disimpan di bucket.

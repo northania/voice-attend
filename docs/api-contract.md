@@ -61,7 +61,7 @@ Publik. JSON `{code}`, string 1–128 karakter. Validasi terhadap kode server. *
 
 ### GET /health
 
-Publik, tanpa body. Readiness mengembalikan **200** `{"data":{"status":"ok"}}` setelah kesiapan API dan koneksi database dapat dikonfirmasi. Pada tahap fondasi, endpoint mengembalikan **503 SERVICE_UNAVAILABLE** karena koneksi belum diperiksa. `error.details` memuat status `database`, `storage`, dan `model` dengan nilai `not_configured` atau `not_checked`. Status konfigurasi hanya memberi tahu apakah pengaturan tersedia, dan respons tidak memuat nilai konfigurasi.
+Publik, tanpa body. **200** `{"data":{"status":"ok","details":{"database":"ready","storage":"ready","model":"not_checked"}}}` hanya jika login backend lolos pemeriksaan, versi migration wajib ditemukan, dan Storage melaporkan bucket `enrollment-audio` privat. Selain itu gunakan **503 SERVICE_UNAVAILABLE** dengan status di `error.details`. Status database adalah `ready|not_configured|unavailable|invalid_role|access_denied|migration_missing`. Status Storage adalah `ready|not_configured|unavailable|bucket_missing|bucket_public`. Status model selalu `not_checked`. Respons tidak mengandung kredensial atau pesan galat upstream.
 
 ### GET /health/live
 

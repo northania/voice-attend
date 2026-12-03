@@ -1,6 +1,6 @@
 # Menjalankan backend VoiceAttend secara lokal
 
-Gunakan Python **3.12.x**, mengikuti seri Python 3.12 pada [audit model](model-audit.md). `backend/requirements.txt` mematok versi dependency langsung dan transitif untuk fondasi ini. `backend/requirements.in` mencatat tiga dependency langsung. Integrasi SpeechBrain dan Torch akan divalidasi pada tahap model.
+Gunakan Python **3.12.x**, mengikuti seri Python 3.12 pada [audit model](model-audit.md). `backend/requirements.txt` mematok versi dependency langsung dan transitif untuk fondasi ini. `backend/requirements.in` mencatat dependency langsung. Integrasi SpeechBrain dan Torch akan divalidasi pada tahap model.
 
 ## Fresh clone
 
@@ -38,14 +38,14 @@ test -e backend/.env || cp backend/.env.example backend/.env
 
 ## Konfigurasi lokal
 
-File lokal ada di `backend/.env`, dengan templat `backend/.env.example`. Copy bersifat opsional untuk pengembangan tahap ini. Nilai kosong diterima dan variabel proses mengungguli file. Restart proses setelah mengganti konfigurasi. Simpan kredensial hanya di konfigurasi lokal server.
+Untuk menjalankan di laptop/server yang Anda kelola, file lokal ada di `backend/.env`, dengan templat `backend/.env.example`. Copy bersifat opsional untuk pengembangan tahap ini. Nilai kosong diterima dan variabel proses mengungguli file. Restart proses setelah mengganti konfigurasi. Untuk Codex web, ikuti [verifikasi secret runtime](supabase-setup.md#7-konfirmasi-secret-tersedia-bagi-proses-backend-di-codex).
 
 | Nama | Pengisian |
 | --- | --- |
 | `FRONTEND_ORIGINS` | Biarkan kosong untuk same-origin. Untuk pengembangan lintas origin isi daftar origin HTTP(S) eksplisit yang dipisahkan koma, misalnya `http://localhost:5173`. Origin terdiri dari skema, host, dan port bila diperlukan, tanpa path. CORS mendukung kredensial hanya untuk origin yang terdaftar dan menolak wildcard saat startup. |
-| `DATABASE_URL` | Nanti isi URI PostgreSQL Supabase untuk role backend, dengan nama database dan parameter koneksi yang sesuai proyek. |
-| `SUPABASE_URL` | Nanti isi URL HTTPS proyek Supabase untuk Storage. |
-| `SUPABASE_STORAGE_KEY` | Nanti isi kredensial server yang diotorisasi untuk operasi bucket privat `enrollment-audio`. Jangan gunakan pada frontend. |
+| `DATABASE_URL` | URI PostgreSQL Supabase untuk login `voiceattend_app` sesuai panduan Supabase. |
+| `SUPABASE_URL` | URL HTTPS proyek Supabase untuk Storage. |
+| `SUPABASE_STORAGE_KEY` | Secret key Supabase dengan awalan `sb_secret_` untuk pemeriksaan bucket privat `enrollment-audio`. Jangan gunakan pada frontend. |
 | `ADMIN_CODE` | Nanti isi kode admin lokal ketika akses panel diimplementasikan. |
 
 Konfigurasi yang diisi diperiksa formatnya saat startup. Pesan kesalahan menyebut nama pengaturan, tanpa nilainya. Revisi model ditetapkan pada desain database. Tahap ini belum memiliki pengaturan bobot atau loader model.
@@ -62,7 +62,7 @@ Pengujian fondasi dilakukan pada lingkungan **Linux Codex** dengan Python 3.12.1
   {"data":{"status":"ok"}}
   ```
 
-- `GET /api/v1/health` memberi HTTP **503** pada fondasi ini. Contoh tanpa kredensial:
+- `GET /api/v1/health` memberi HTTP **503** jika login PostgreSQL, versi migration, atau bucket privat belum terverifikasi. Contoh tanpa kredensial:
 
   ```json
   {
@@ -78,4 +78,4 @@ Pengujian fondasi dilakukan pada lingkungan **Linux Codex** dengan Python 3.12.1
   }
   ```
 
-Database dan Storage yang konfigurasinya sudah diisi berubah menjadi `not_checked`. Fondasi belum melakukan koneksi atau memuat model. Enrollment, inference, absensi, panel dosen, dan realtime belum tersedia.
+Readiness mengembalikan HTTP **200** saat PostgreSQL dan Storage sama-sama `ready`. Model selalu `not_checked`. Enrollment, inference, absensi, panel dosen, dan realtime belum tersedia.
