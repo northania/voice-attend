@@ -25,7 +25,7 @@ curl.exe --noproxy "*" -sS http://127.0.0.1:8000/api/v1/health
 
 ## Buat sesi dan kirim verifikasi
 
-Simpan skrip berikut sebagai `%TEMP%\voiceattend-verification-demo.py` melalui Notepad dengan tipe **All Files**. Skrip membaca `ADMIN_CODE` melalui `Settings.load()` dan menyimpan cookie di memori. Kode dan cookie tidak ditampilkan. Pilih profil yang sudah terdaftar dengan memasukkan NIM uji. Skrip mencari NIM secara lokal dari hasil `GET /api/v1/students` dan hanya mengirim `student_id` saat verifikasi. Masukkan path rekaman baru ketika diminta. Skrip memakai label multipart yang tetap, tanpa mengirim path atau nama file asli.
+Simpan skrip berikut sebagai `%TEMP%\voiceattend-verification-demo.py` melalui Notepad dengan tipe **All Files**. Skrip membaca `ADMIN_CODE` melalui `Settings.load()` dan menyimpan cookie di memori. Client mengirim `Origin: http://127.0.0.1:8000` agar mutasi admin lolos pemeriksaan origin. Header `Origin` memakai skema, host, dan port saja. Path `/api/v1` tetap ada pada URL API. Kode dan cookie tidak ditampilkan. Pilih profil yang sudah terdaftar dengan memasukkan NIM uji. Skrip mencari NIM secara lokal dari hasil `GET /api/v1/students` dan hanya mengirim `student_id` saat verifikasi. Masukkan path rekaman baru ketika diminta. Skrip memakai label multipart yang tetap, tanpa mengirim path atau nama file asli.
 
 ```bat
 notepad "%TEMP%\voiceattend-verification-demo.py"
@@ -148,7 +148,12 @@ def close_session(client, session):
         print("Status sesi", result.json()["data"]["session"]["status"])
 
 
-with httpx.Client(base_url="http://127.0.0.1:8000/api/v1", trust_env=False, timeout=180) as client:
+with httpx.Client(
+    base_url="http://127.0.0.1:8000/api/v1",
+    headers={"Origin": "http://127.0.0.1:8000"},
+    trust_env=False,
+    timeout=180,
+) as client:
     nim = input("NIM uji yang sudah terdaftar: ").strip()
     student = next((s for page in pages(client, "/students") for s in page["items"] if s["nim"] == nim), None)
     if student is None:
@@ -212,6 +217,23 @@ Perhatikan hasil kualitas, keputusan model, dan status kehadiran secara terpisah
 Hasil uji pembicara yang sama maupun berbeda baru diketahui setelah diukur. Uji ini tidak mengukur akurasi speaker verification. Respons publik tidak menyediakan similarity, threshold, atau margin. Skrip menampilkan hasil yang benar-benar dikembalikan, termasuk `ULANGI` atau `TOLAK` jika muncul.
 
 Skrip mencoba menutup sesi yang berhasil dibuat, lalu mengunci panel. Jika penutupan belum terkonfirmasi, sesi juga berakhir otomatis sesuai jadwal. Sesi, percobaan, dan kehadiran yang berhasil disimpan tetap tercatat. Audio absensi diproses sementara di backend dan tidak diunggah ke Storage. Biarkan data uji tetap tersimpan.
+
+## Hasil uji manual yang dilaporkan pengguna
+
+Pengguna menguji di Windows dengan RTX 5050, CUDA, dan Supabase remote. Pada percobaan awal, skrip tanpa header `Origin` mendapat HTTP 403 dari `POST /admin/access`. Pengguna menambahkan origin loopback yang benar dan melaporkan hasil berikut.
+
+| Langkah | Hasil aktual |
+| --- | --- |
+| Buka panel | HTTP 200 |
+| Buat sesi | HTTP 201 |
+| Klip baru dari pembicara yang sama saat sesi aktif | HTTP 200, `quality.accepted=true`, `issues=[]`, `HADIR`, `saved` |
+| Replay dengan key dan payload yang sama | HTTP 200, respons identik |
+| Klip baru kedua dengan key baru | HTTP 200, `HADIR`, `already_recorded` |
+| Klip pembicara berbeda yang telah memberi persetujuan | HTTP 200, `TOLAK`, `not_recorded` |
+| Tutup sesi | HTTP 200, status `closed` |
+| Kunci panel | HTTP 204 |
+
+Dua klip positif dan satu klip negatif memverifikasi tiga skenario tersebut. Akurasi model belum diestimasi. Jika database hanya memuat satu profil, alur ini memakai margin bawaan dan belum menguji selisih skor terhadap profil pesaing.
 
 ## Rujukan baseline
 
