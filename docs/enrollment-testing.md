@@ -114,3 +114,19 @@ Audio kosong atau rusak menghasilkan **422** `AUDIO_UNREADABLE`. Jika klip dapat
 Jika pendaftaran timeout atau menghasilkan **503**, keberhasilannya belum terkonfirmasi. Periksa daftar untuk NIM uji sebelum mengulangi skrip. Pada integrasi klien, pertahankan key dan payload yang sama saat retry.
 
 Objek yang berhasil disimpan memakai WAV PCM16 mono 16 kHz. Pemeriksaan kualitas sebelum submit membantu memilih klip, dan backend mengulang pemeriksaan saat pendaftaran. Pengujian ini memeriksa alur penyimpanan dan replay tanpa menilai akurasi verifikasi pembicara.
+
+## Hasil uji manual yang dilaporkan pengguna
+
+Pengguna menjalankan uji pada laptop Windows dengan GPU RTX 5050, `MODEL_DEVICE=cuda:0`, dan Supabase remote. Hasil di bawah berasal dari laporan pengguna.
+
+| Langkah | Hasil aktual |
+| --- | --- |
+| Kualitas K01, K02, dan K03 | HTTP 200, `accepted=true` untuk ketiganya |
+| Pendaftaran | HTTP 201 |
+| Replay dengan `Idempotency-Key` dan payload yang sama | HTTP 201, respons identik |
+| NIM yang sama dengan key baru | HTTP 409, `NIM_ALREADY_EXISTS` |
+| Daftar mahasiswa | HTTP 200, ID hasil pendaftaran ditemukan |
+
+Ketiga file MP3 awal menghasilkan galat decoding FFmpeg. Setelah dikonversi ke WAV PCM16 mono 16 kHz, ketiga hasil dapat diputar, berhasil didekode, dan lolos validator. Penyebab galat pada file awal belum diketahui. Hasil ini berlaku untuk tiga file yang diuji dan tidak menetapkan dukungan MP3 secara umum.
+
+Alur ini memverifikasi pendaftaran dan persistensi melalui respons HTTP 201, replay identik, serta kemunculan entri di daftar mahasiswa. Akurasi speaker verification belum diukur.
