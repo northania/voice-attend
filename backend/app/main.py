@@ -8,6 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from .admin import router as admin_router
 from .api import APIError, api_error_response
 from .audio_routes import router as audio_router
+from .audio_temp import recover_audio_files
 from .config import Settings
 from .connections import open_connections
 from .enrollment import router as enrollment_router
@@ -16,6 +17,8 @@ from .enrollment_store import EnrollmentStore
 from .health import router as health_router
 from .model import ModelService
 from .sessions import router as sessions_router
+from .verification import router as verification_router
+from .verification_store import VerificationStore, recover_verifications
 
 
 def create_app() -> FastAPI:
@@ -27,7 +30,9 @@ def create_app() -> FastAPI:
         async with open_connections(settings) as connections:
             app.state.database, app.state.storage = connections
             database, storage = connections
-            tasks = [asyncio.create_task(model.initialize())]
+            tasks = [asyncio.create_task(model.initialize()), asyncio.create_task(recover_audio_files())]
+            if database is not None:
+                tasks.append(asyncio.create_task(recover_verifications(VerificationStore(database))))
             if database is not None and storage is not None:
                 tasks.append(asyncio.create_task(recover_enrollments(EnrollmentStore(database), storage)))
             try:
@@ -58,4 +63,5 @@ def create_app() -> FastAPI:
     app.include_router(audio_router)
     app.include_router(enrollment_router)
     app.include_router(sessions_router)
+    app.include_router(verification_router)
     return app

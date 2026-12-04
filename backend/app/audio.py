@@ -3,14 +3,13 @@
 import asyncio
 import subprocess
 from dataclasses import dataclass
-from pathlib import Path
-from tempfile import TemporaryDirectory
 from threading import BoundedSemaphore
 
 import numpy as np
 from numpy.typing import NDArray
 
 from .api import APIError
+from .audio_temp import temporary_audio_directory
 
 SAMPLE_RATE = 16_000
 MAX_AUDIO_BYTES = 20_000_000
@@ -48,8 +47,8 @@ def decode_pcm(audio: bytes | bytearray) -> Samples:
     try:
         # The worker owns the temporary path until FFmpeg exits, even if the
         # awaiting request is cancelled. A seekable input also supports MP4.
-        with TemporaryDirectory(prefix="voiceattend-audio-") as directory:
-            input_path = Path(directory) / "audio"
+        with temporary_audio_directory() as directory:
+            input_path = directory / "audio"
             input_path.write_bytes(audio)
             result = subprocess.run(
                 [
