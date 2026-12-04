@@ -95,7 +95,7 @@ JSON `{}`. Tutup hanya sesi aktif dengan waktu database. **200** mengembalikan `
 
 ### GET /admin/sessions/{session_id}/report
 
-Query `q,limit,offset`, tanpa body. **200** mengembalikan `{session:Session,items:ReportRow[],next_offset,server_now}`. Contoh baris sukses `{"student":{"id":"10000000-0000-4000-8000-000000000001","nim":"2702000001","name":"Budi Santoso"},"attendance":{"status":"BELUM_HADIR","recorded_at":null,"source":null}}`. Sesi terjadwal mengembalikan daftar kosong. Contoh gagal **404 SESSION_NOT_FOUND**.
+Query `q,limit,offset`, tanpa body. **200** mengembalikan `{session:Session,items:ReportRow[],next_offset,server_now}`. Contoh baris sukses `{"student":{"id":"10000000-0000-4000-8000-000000000001","nim":"2702000001","name":"Budi Santoso"},"attendance":{"status":"BELUM_HADIR","recorded_at":null,"source":null}}`. Sesi terjadwal mengembalikan daftar kosong. Rekap tidak menyertakan jumlah ringkasan atau filter status. Contoh gagal **404 SESSION_NOT_FOUND**.
 
 ### GET /admin/sessions/{session_id}/report/{student_id}
 
@@ -103,11 +103,11 @@ Tanpa body. **200** mengembalikan `{row:ReportRow,attempts:Attempt[],corrections
 
 ### POST /admin/sessions/{session_id}/report/{student_id}/corrections
 
-JSON `{status,reason}`. `status` adalah `HADIR|TIDAK_HADIR`, alasan 1–500 karakter setelah trim. Hanya untuk peserta sesi aktif atau tertutup. Bisa membuat catatan untuk peserta **Belum hadir**. **201** `{attendance:Attendance,correction:Correction}`, misalnya `attendance.status:"HADIR"`, `attendance.source:"manual"`, `correction.previous_status:null`, `correction.new_status:"HADIR"` setelah kehadiran dikonfirmasi dosen. Contoh gagal **422 VALIDATION_ERROR** dengan `details.field:"reason"` untuk alasan kosong. Sesi atau peserta asing mendapat **404 SESSION_NOT_FOUND** atau **404 PARTICIPANT_NOT_FOUND**. Gunakan aturan idempotensi umum.
+JSON `{status,reason}`. `status` adalah `HADIR|TIDAK_HADIR`, alasan 1–500 karakter setelah trim. Hanya untuk peserta sesi aktif atau tertutup. Sesi terjadwal ditolak dengan **409 SESSION_NOT_STARTED**. Bisa membuat catatan untuk peserta **Belum hadir**. Koreksi eksplisit ke status yang sama tetap menyimpan alasan dan audit dengan nilai sebelum/sesudah yang sama serta menetapkan sumber `manual`. Replay dengan key dan payload yang sama mengembalikan respons dan ID audit identik. **201** `{attendance:Attendance,correction:Correction}`, misalnya `attendance.status:"HADIR"`, `attendance.source:"manual"`, `correction.previous_status:null`, `correction.new_status:"HADIR"` setelah kehadiran dikonfirmasi dosen. Contoh gagal **422 VALIDATION_ERROR** dengan `details.field:"reason"` untuk alasan kosong. Sesi atau peserta asing mendapat **404 SESSION_NOT_FOUND** atau **404 PARTICIPANT_NOT_FOUND**. Gunakan aturan idempotensi umum.
 
 ### GET /admin/sessions/{session_id}/report.csv
 
-Tanpa query atau body. **200** `text/csv; charset=utf-8` dan `Content-Disposition: attachment`. Seluruh peserta sesi, urutan sama dengan rekap, tanpa filter/paginasi. Kolom `nim,nama,status,waktu_wib,sumber`; waktu/sumber kosong bila belum ada catatan. Escape CSV dan cegah interpretasi formula pada nama bila dibuka di spreadsheet. Contoh sukses memiliki baris `2702000001,Budi Santoso,BELUM_HADIR,,`; sesi terjadwal menghasilkan header saja. Contoh gagal **404 SESSION_NOT_FOUND** dalam JSON.
+Tanpa query atau body. **200** `text/csv; charset=utf-8` dan `Content-Disposition: attachment`. Seluruh peserta sesi, urutan sama dengan rekap, tanpa filter/paginasi. Kolom `nim,nama,status,waktu_wib,sumber`; waktu/sumber kosong bila belum ada catatan. CSV memakai UTF-8 dengan BOM, quoting CSV standar, dan waktu ISO 8601 dengan offset WIB. Nama yang berpotensi dibaca sebagai formula diberi awalan apostrof untuk ekspor. NIM tetap berisi digit asli termasuk nol awal. Untuk Excel, impor kolom NIM dengan tipe **Text**. Contoh sukses memiliki baris `2702000001,Budi Santoso,BELUM_HADIR,,`; sesi terjadwal menghasilkan header saja. Contoh gagal **404 SESSION_NOT_FOUND** dalam JSON.
 
 ### GET /admin/events
 

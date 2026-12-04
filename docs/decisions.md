@@ -17,7 +17,7 @@
 
 - **Identitas sesi.** Nomor pertemuan unik per tanggal WIB. UUID menjadi identitas API agar nomor dapat dipakai kembali pada tanggal berbeda.
 - **Batas sesi.** Backend memakai waktu database dan interval awal inklusif, akhir eksklusif. Dosen bisa menutup sesi aktif lebih awal. Permintaan verifikasi yang sudah diterima backend selama sesi aktif boleh selesai setelah sesi ditutup. Batas akhir efektif menentukan peserta rekap, termasuk saat sesi berakhir lebih awal.
-- **Koreksi kehadiran.** Dosen dapat menetapkan **HADIR** atau **TIDAK_HADIR**, termasuk membuat catatan untuk peserta **Belum hadir**. Alasan wajib dicatat. Hasil verifikasi otomatis tidak menimpa koreksi manual.
+- **Koreksi kehadiran.** Dosen dapat menetapkan **HADIR** atau **TIDAK_HADIR**, termasuk membuat catatan untuk peserta **Belum hadir**. Koreksi berlaku untuk peserta sesi aktif atau tertutup. Sesi terjadwal menghasilkan `409 SESSION_NOT_STARTED`. Alasan wajib dicatat, termasuk ketika status sebelum dan sesudah sama. Aksi tersebut menetapkan sumber `manual` dan menghasilkan satu audit. Replay dengan key dan payload yang sama memakai audit yang sudah ada. Hasil verifikasi otomatis tidak menimpa koreksi manual.
 - **Baseline model.** Gunakan model pretrained dan threshold pada audit. Desain memakai pemeriksaan kualitas UI yang diaudit untuk semua unggahan. Training berada di luar cakupan.
 - **Kunci panel.** Cabut sesi admin pada server dan hapus cookie akses. Frontend menghentikan akses admin dan stream rekap.
 

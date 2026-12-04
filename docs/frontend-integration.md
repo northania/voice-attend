@@ -19,6 +19,12 @@ Pemetaan memakai prefix `/api/v1` dan nama halaman dari [alur wireframe](page-fl
 - Cek akses saat masuk panel dan ketika kembali dari tab yang lama tidak aktif. Pada `401`, event `admin.locked`, atau **Kunci panel**, tutup stream admin, kosongkan data rekap dan detail dari state UI, batalkan fetch admin, dan kembali ke akses dosen. Bila penguncian gagal mencapai server, UI tetap menyembunyikan panel dan memberi opsi mengulang pencabutan. Jangan menyatakan sesi server sudah dicabut sampai **204** diterima.
 - Pilihan publik hanya berisi nama, NIM, ID mahasiswa, dan metadata sesi sesuai endpoint terpisah. Data rekap dan riwayat diambil hanya melalui endpoint admin dengan pemeriksaan cookie server. UI tidak menerima embedding, audio pendaftaran, atau lokasi Storage. Abaikan respons admin yang datang setelah panel dikunci.
 
+## Rekap, koreksi, dan CSV
+
+- Daftar rekap memakai pencarian `q` pada nama/NIM serta `limit` dan `offset`. `BELUM_HADIR` muncul jika belum ada catatan. Tampilkan status kehadiran dan sumber `voice` atau `manual` terpisah dari hasil percobaan pada detail.
+- Koreksi memakai cookie admin, origin aplikasi, `Idempotency-Key`, status, dan alasan. Koreksi berlaku untuk peserta sesi aktif atau tertutup. Jika sesi masih terjadwal, tampilkan galat `409 SESSION_NOT_STARTED`. Koreksi ke status yang sama sebagai aksi baru menetapkan sumber `manual` dan mencatat alasan dengan nilai sebelum dan sesudah yang sama. Replay dengan key dan payload yang sama mengembalikan respons dan ID audit yang sama. Refresh rekap dan detail setelah konfirmasi.
+- CSV mengunduh seluruh peserta sesi meskipun rekap sedang dicari atau berpaginasi. Gunakan nama file dari `Content-Disposition`. Saat impor ke Excel, atur NIM sebagai teks agar nol awal tetap tampil.
+
 ## Upload dan status hasil
 
 Gunakan `FormData` agar browser menetapkan boundary. Satu file pendaftaran per K01–K03 dan satu file per absensi. Batas frontend dan backend adalah **20.000.000 byte per klip**, total body sesuai kontrak. Periksa ukuran lokal sebelum unggah, beri pemutar preview via object URL, dan lepas URL serta referensi Blob saat diganti atau alur selesai. Pilih format rekaman yang didukung browser dan kontrak, utamakan WebM atau MP4 bila tersedia, dengan unggah file sebagai fallback. Batas waktu klip 2–30 detik dan keputusan kualitas berlaku di server.

@@ -16,6 +16,7 @@ from .enrollment_storage import recover_enrollments
 from .enrollment_store import EnrollmentStore
 from .health import router as health_router
 from .model import ModelService
+from .reports import router as reports_router
 from .sessions import router as sessions_router
 from .verification import router as verification_router
 from .verification_store import VerificationStore, recover_verifications
@@ -63,5 +64,6 @@ def create_app() -> FastAPI:
     app.include_router(audio_router)
     app.include_router(enrollment_router)
     app.include_router(sessions_router)
+    app.include_router(reports_router)
     app.include_router(verification_router)
     return app
