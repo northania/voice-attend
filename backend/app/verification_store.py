@@ -49,7 +49,7 @@ async def lock_operation(db, reservation: Reservation) -> datetime:
 
 
 async def lock_attendance_pair(db, session_id: UUID, student_id: UUID) -> None:
-    # Use the same pair lock for future manual corrections, including when
+    # Manual corrections take the same pair lock, including when
     # neither writer has created an attendance row yet.
     await db.execute(
         "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",

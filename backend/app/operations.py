@@ -1,4 +1,4 @@
-"""Shared idempotency reservation and atomic session operations."""
+"""Shared idempotency reservation and atomic database-only operations."""
 
 import hashlib
 import json
@@ -135,8 +135,8 @@ async def reserve(
         return Reservation(operation.id, operation.fence + 1)
 
 
-async def remove_expired_session_operations(db: psycopg.AsyncConnection, scope: str) -> None:
-    # Session operations have no domain references or external cleanup. Leave
+async def remove_expired_atomic_operations(db: psycopg.AsyncConnection, scope: str) -> None:
+    # These operations have no domain references or external cleanup. Leave
     # rows held by other transactions for a later mutation.
     await db.execute(
         """
@@ -177,7 +177,7 @@ async def run_operation(
                     raise
                 status, body = error.status, {"error": error.body}
 
-            # The operation row remains locked through COMMIT. The session effect
+            # The operation row remains locked through COMMIT. The mutation effect
             # and its replay body become visible together or roll back together.
             await db.execute(
                 """
@@ -187,7 +187,7 @@ async def run_operation(
                 """,
                 (status, Jsonb(body), operation.id),
             )
-            await remove_expired_session_operations(db, scope)
+            await remove_expired_atomic_operations(db, scope)
             return status, body
     except psycopg.errors.LockNotAvailable:
         raise in_progress() from None
