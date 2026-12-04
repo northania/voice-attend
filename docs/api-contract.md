@@ -33,7 +33,9 @@ Multipart wajib `audio`. **200** mengembalikan `Quality` baik lolos maupun tidak
 
 ### POST /enrollments
 
-Multipart wajib `name,nim,consent_accepted,consent_version,audio_1,audio_2,audio_3` dengan tepat satu file per slot K01–K03. `consent_accepted` adalah literal `true`, versi harus sesuai naskah aktif yang diterbitkan bersama konfigurasi frontend (contoh `demo-v1`). Backend menyimpan salinan naskah aktif dan waktu persetujuan. **201** setelah database commit dan Storage terkonfirmasi, misalnya `{"data":{"student":{"id":"10000000-0000-4000-8000-000000000001","nim":"2702000001","name":"Budi Santoso"},"registered_at":"2026-12-03T01:05:00Z"}}`. Galat **409 NIM_ALREADY_EXISTS**, **422 CONSENT_REQUIRED**, **409 CONSENT_VERSION_MISMATCH**, **422 AUDIO_QUALITY_FAILED** (`details.slots` memuat slot dan isu), atau **503 ENROLLMENT_UNAVAILABLE** untuk pemrosesan atau penyimpanan yang belum terkonfirmasi. Contoh gagal **409 NIM_ALREADY_EXISTS** untuk NIM yang sudah terdaftar. Gunakan aturan idempotensi umum.
+Multipart wajib `name,nim,consent_accepted,consent_version,audio_1,audio_2,audio_3` dengan tepat satu file per slot K01–K03. `consent_accepted` adalah literal `true`, versi harus sesuai naskah aktif `demo-v1`. Tampilkan naskah aktif yang sama sebelum pengguna menyetujui. Backend menyimpan salinan naskah aktif dan waktu persetujuan. **201** setelah database commit dan Storage terkonfirmasi, misalnya `{"data":{"student":{"id":"10000000-0000-4000-8000-000000000001","nim":"2702000001","name":"Budi Santoso"},"registered_at":"2026-12-03T01:05:00Z"}}`. Galat **409 NIM_ALREADY_EXISTS**, **422 CONSENT_REQUIRED**, **409 CONSENT_VERSION_MISMATCH**, **422 AUDIO_QUALITY_FAILED** (`details.slots` memuat slot dan isu), atau **503 ENROLLMENT_UNAVAILABLE** untuk pemrosesan atau penyimpanan yang belum terkonfirmasi. Contoh gagal **409 NIM_ALREADY_EXISTS** untuk NIM yang sudah terdaftar. Gunakan aturan idempotensi umum.
+
+> Saya setuju profil suara saya digunakan untuk verifikasi kehadiran pada demo VoiceAttend. Saya setuju tiga rekaman suara saya disimpan di penyimpanan privat selama proyek demo untuk eksperimen model.
 
 ### GET /sessions
 

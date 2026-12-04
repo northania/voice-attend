@@ -10,6 +10,9 @@ from .api import APIError, api_error_response
 from .audio_routes import router as audio_router
 from .config import Settings
 from .connections import open_connections
+from .enrollment import router as enrollment_router
+from .enrollment_storage import recover_enrollments
+from .enrollment_store import EnrollmentStore
 from .health import router as health_router
 from .model import ModelService
 from .sessions import router as sessions_router
@@ -23,13 +26,18 @@ def create_app() -> FastAPI:
     async def lifespan(app: FastAPI):
         async with open_connections(settings) as connections:
             app.state.database, app.state.storage = connections
-            model_task = asyncio.create_task(model.initialize())
+            database, storage = connections
+            tasks = [asyncio.create_task(model.initialize())]
+            if database is not None and storage is not None:
+                tasks.append(asyncio.create_task(recover_enrollments(EnrollmentStore(database), storage)))
             try:
                 yield
             finally:
-                model_task.cancel()
-                with suppress(asyncio.CancelledError):
-                    await model_task
+                for task in tasks:
+                    task.cancel()
+                for task in tasks:
+                    with suppress(asyncio.CancelledError):
+                        await task
 
     app = FastAPI(title="VoiceAttend API", lifespan=lifespan)
     app.state.settings = settings
@@ -48,5 +56,6 @@ def create_app() -> FastAPI:
     app.include_router(health_router)
     app.include_router(admin_router)
     app.include_router(audio_router)
+    app.include_router(enrollment_router)
     app.include_router(sessions_router)
     return app

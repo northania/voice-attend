@@ -18,3 +18,5 @@ Acuan tahap implementasi ada di [desain database](database.md), [kontrak API](ap
 Pengujian backend pembuatan, pembacaan, dan penutupan sesi dari laptop dijelaskan di [uji sesi Windows CMD](session-testing.md).
 
 Pada tahap 3, pengguna melaporkan uji manual backend dari Windows dengan Supabase remote. Pembuatan sesi dan replay sama-sama menghasilkan HTTP 201 dengan respons identik. Detail publik mengembalikan HTTP 200 sebelum dan sesudah penutupan manual, dengan status `active` lalu `closed`. Kunci panel menghasilkan HTTP 204. [Hasil uji manual](session-testing.md#hasil-uji-manual-yang-dilaporkan-pengguna)
+
+Pada tahap 5, pengguna melaporkan uji manual backend pendaftaran di Windows dengan RTX 5050, `MODEL_DEVICE=cuda:0`, dan Supabase remote. Ketiga klip diterima setelah dikonversi ke WAV PCM16 mono 16 kHz. Pendaftaran dan replay menghasilkan HTTP 201 dengan respons identik, key baru untuk NIM yang sama menghasilkan HTTP 409, dan entri tersimpan ditemukan melalui daftar mahasiswa. Uji ini mencakup alur pendaftaran dan persistensi. Akurasi speaker verification belum diukur. [Hasil uji manual](enrollment-testing.md#hasil-uji-manual-yang-dilaporkan-pengguna)
