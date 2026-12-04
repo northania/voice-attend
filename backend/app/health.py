@@ -20,8 +20,9 @@ async def readiness(request: Request) -> JSONResponse:
         database_status(request.app.state.database),
         storage_status(request.app.state.storage),
     )
-    details = {"database": database, "storage": storage, "model": "not_checked"}
-    if database == storage == "ready":
+    model = request.app.state.model
+    details = {"database": database, "storage": storage, "model": model.status}
+    if database == storage == "ready" and (model.device is None or model.status == "ready"):
         return JSONResponse({"data": {"status": "ok", "details": details}}, headers=HEALTH_HEADERS)
     return JSONResponse(
         {

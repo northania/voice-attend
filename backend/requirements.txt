@@ -29,6 +29,8 @@ idna==3.20
     # via
     #   anyio
     #   httpx
+numpy==2.2.6
+    # via -r backend/requirements.in
 opentelemetry-api==1.45.3
     # via fastapi
 psycopg==3.3.9
@@ -42,6 +44,8 @@ pydantic==2.14.4
 pydantic-core==2.50.5
     # via pydantic
 python-dotenv==1.2.4
+    # via -r backend/requirements.in
+python-multipart==0.0.32
     # via -r backend/requirements.in
 starlette==1.10.0
     # via fastapi
