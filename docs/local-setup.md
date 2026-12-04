@@ -9,7 +9,7 @@ Dari direktori tempat repository akan disimpan:
 ```text
 git clone https://github.com/northania/voice-attend.git
 cd voice-attend
-git switch chore/project-planning
+git switch main
 ```
 
 Gunakan cabang yang berisi fondasi backend. Perintah di bawah dijalankan dari root checkout setelah file fondasi tersedia di cabang tersebut.
@@ -22,7 +22,7 @@ Jalankan perintah ini di PowerShell pada laptop Windows Anda. Setelah Uvicorn be
 py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r backend/requirements.txt
 if (-not (Test-Path backend/.env)) { Copy-Item backend/.env.example backend/.env }
-.\.venv\Scripts\python.exe -m uvicorn app.main:create_app --factory --app-dir backend --host 127.0.0.1 --port 8000
+.\.venv\Scripts\python.exe backend/run_local.py
 ```
 
 Perintah memakai Python dari virtual environment secara langsung sehingga tidak bergantung pada aktivasi PowerShell.
@@ -46,7 +46,7 @@ Untuk menjalankan di laptop/server yang Anda kelola, file lokal ada di `backend/
 | `DATABASE_URL` | URI PostgreSQL Supabase untuk login `voiceattend_app` sesuai panduan Supabase. |
 | `SUPABASE_URL` | URL HTTPS proyek Supabase untuk Storage. |
 | `SUPABASE_STORAGE_KEY` | Secret key Supabase dengan awalan `sb_secret_` untuk pemeriksaan bucket privat `enrollment-audio`. Jangan gunakan pada frontend. |
-| `ADMIN_CODE` | Nanti isi kode admin lokal ketika akses panel diimplementasikan. |
+| `ADMIN_CODE` | Isi secara privat untuk mengaktifkan akses dosen. Lihat [uji akses dosen](admin-access-testing.md). |
 
 Konfigurasi yang diisi diperiksa formatnya saat startup. Pesan kesalahan menyebut nama pengaturan, tanpa nilainya. Revisi model ditetapkan pada desain database. Tahap ini belum memiliki pengaturan bobot atau loader model.
 
@@ -78,4 +78,4 @@ Pengujian fondasi dilakukan pada lingkungan **Linux Codex** dengan Python 3.12.1
   }
   ```
 
-Readiness mengembalikan HTTP **200** saat PostgreSQL dan Storage sama-sama `ready`. Model selalu `not_checked`. Enrollment, inference, absensi, panel dosen, dan realtime belum tersedia.
+Readiness mengembalikan HTTP **200** saat PostgreSQL dan Storage sama-sama `ready`. Model selalu `not_checked`. Enrollment, inferensi, absensi, frontend panel dosen, dan realtime belum tersedia.

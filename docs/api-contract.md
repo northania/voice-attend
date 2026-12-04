@@ -57,7 +57,7 @@ Cosine similarity memakai embedding ECAPA-TDNN 192 dimensi, profil ternormalisas
 
 ### POST /admin/access
 
-Publik. JSON `{code}`, string 1–128 karakter. Validasi terhadap kode server. **200** mengembalikan `{"data":{"active":true,"expires_at":"2026-12-03T09:00:00Z"}}` dan `Set-Cookie` untuk `va_admin`, token sesi acak `HttpOnly; Secure; SameSite=Strict; Path=/api/v1/admin`, kedaluwarsa absolut 8 jam. `401 INVALID_ADMIN_CODE` untuk kode keliru, **422 VALIDATION_ERROR** untuk kode kosong. Dengan kode benar dan cookie masih aktif, pakai ulang sesi itu tanpa memperpanjang TTL. Jika respons hilang dan cookie belum diterima, retry dapat menerbitkan token baru. Sesi yang tidak diterima akan kedaluwarsa. Tidak ada key terpisah untuk pembukaan akses.
+Publik. JSON `{code}`, string 1–128 karakter. Validasi terhadap kode server. **200** mengembalikan `{"data":{"active":true,"expires_at":"2026-12-03T09:00:00Z"}}` dan `Set-Cookie` untuk `va_admin`, token sesi acak `HttpOnly; Secure; SameSite=Strict; Path=/api/v1/admin`, kedaluwarsa absolut 8 jam. Untuk HTTP loopback lokal, cookie diterbitkan tanpa atribut `Secure`. Gunakan **503 SERVICE_UNAVAILABLE** bila `ADMIN_CODE` kosong atau sesi belum dapat disimpan. Gunakan **429 TOO_MANY_ATTEMPTS** dengan `Retry-After` saat mencapai batas percobaan. `401 INVALID_ADMIN_CODE` untuk kode keliru, **422 VALIDATION_ERROR** untuk kode kosong. Dengan kode benar dan cookie masih aktif, pakai ulang sesi itu tanpa memperpanjang TTL. Jika respons hilang dan cookie belum diterima, retry dapat menerbitkan token baru. Sesi yang tidak diterima akan kedaluwarsa. Tidak ada key terpisah untuk pembukaan akses.
 
 ### GET /health
 
