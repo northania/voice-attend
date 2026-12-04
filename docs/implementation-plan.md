@@ -26,3 +26,5 @@ Tahap 6 menyediakan endpoint submit verifikasi, admission dan finalisasi di Post
 Pada tahap 6, pengguna melaporkan uji manual di Windows dengan RTX 5050, CUDA, dan Supabase remote setelah menambahkan header `Origin` pada skrip. Pencatatan baru, replay, perlindungan catatan yang sudah ada, penolakan klip pembicara lain, dan penutupan sesi berhasil pada skenario tersebut. Uji ini belum mengestimasi akurasi model atau membuktikan margin terhadap profil pesaing. [Hasil uji manual](verification-testing.md#hasil-uji-manual-yang-dilaporkan-pengguna)
 
 Tahap 7 menyediakan API rekap dan detail, koreksi transaksional dengan audit, serta ekspor CSV. Uji manual memakai sesi demo yang dipilih dosen. [Panduan Windows CMD](reports-testing.md)
+
+Pada tahap 7, pengguna melaporkan uji manual di Windows dengan Supabase remote. Koreksi dari `HADIR` menjadi `TIDAK_HADIR` tercatat dengan sumber `manual` dan audit. Replay mengembalikan respons dan ID audit yang sama. Hasil ekspor sesuai dengan koreksi. Pemisahan kolom dan pemertahanan nol awal NIM saat impor di Excel belum diverifikasi. [Hasil uji manual](reports-testing.md#hasil-uji-manual-yang-dilaporkan-pengguna)

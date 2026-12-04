@@ -188,3 +188,19 @@ popd
 Harapkan rekap, detail, dan CSV **200**, koreksi dan replay **201** dengan hasil identik, lalu Kunci panel **204**. Peserta tanpa catatan tampil sebagai `BELUM_HADIR`. Koreksi ke status yang sama tetap mencatat alasan, status sebelum/sesudah, dan sumber manual. Sesi terjadwal ditolak dengan **409** `SESSION_NOT_STARTED`. Replay mengembalikan respons dan ID audit yang sama. Jika HTTP 503 atau timeout, retry memakai key dan payload yang sama selama proses tetap terbuka.
 
 CSV memakai UTF-8 dengan BOM dan memuat seluruh peserta sesi. Untuk membuka salinan, jalankan Excel, pilih **Data → From Text/CSV**, lalu masukkan path yang dicetak skrip. Impor melalui dialog tersebut agar nol awal NIM dapat dipertahankan. Atur kolom `nim` sebagai **Text** sebelum memuat data dan hapus langkah konversi angka otomatis jika sudah dibuat. Salinan CSV memuat identitas peserta, jadi simpan di lokasi privat.
+
+## Hasil uji manual yang dilaporkan pengguna
+
+Pengguna menjalankan panduan di Windows dengan Supabase remote dan melaporkan hasil berikut.
+
+| Langkah | HTTP | Hasil |
+| --- | --- | --- |
+| Buka panel | 200 | Akses berhasil. |
+| Baca rekap dan detail sebelum koreksi | 200 pada keduanya | Status awal `HADIR`. |
+| Koreksi dengan alasan | 201 | Status diubah menjadi `TIDAK_HADIR`. |
+| Replay dengan key dan payload yang sama | 201 | Respons identik dan ID audit sama. |
+| Baca detail setelah koreksi | 200 | Status `TIDAK_HADIR`, sumber `manual`, dan audit ditemukan. |
+| Ekspor CSV | 200 | Skrip memastikan kolom, NIM, status, dan sumber cocok. |
+| Kunci panel | 204 | Panel terkunci. |
+
+Pengguna juga melaporkan bahwa isi CSV di Excel sesuai dengan nilai hasil koreksi. Pemisahan kolom di Excel dan pemertahanan nol awal NIM saat impor belum diverifikasi.
