@@ -29,7 +29,7 @@ Query `q,limit,offset`, tanpa body. **200** mengembalikan daftar `StudentChoice`
 
 ### POST /audio/quality
 
-Multipart wajib `audio`. **200** mengembalikan `Quality` baik lolos maupun tidak, tanpa inferensi atau penyimpanan permanen. Contoh sukses `{"data":{"accepted":true,"duration_ms":3600,"issues":[]}}`. Contoh kualitas gagal **200** `{"data":{"accepted":false,"duration_ms":900,"issues":["DURATION_OUT_OF_RANGE"]}}`. Contoh galat **422 AUDIO_UNREADABLE** untuk klip rusak.
+Multipart wajib `audio`. **200** mengembalikan `Quality` baik lolos maupun tidak, tanpa inferensi atau penyimpanan permanen. Contoh sukses `{"data":{"accepted":true,"duration_ms":3600,"issues":[]}}`. Contoh kualitas gagal **200** `{"data":{"accepted":false,"duration_ms":900,"issues":["DURATION_OUT_OF_RANGE"]}}`. Contoh galat **422 AUDIO_UNREADABLE** untuk klip rusak, kosong, atau gagal didekode dalam batas waktu. Dekoder yang tidak tersedia mengembalikan **503 SERVICE_UNAVAILABLE**.
 
 ### POST /enrollments
 
@@ -61,7 +61,7 @@ Publik. JSON `{code}`, string 1–128 karakter. Validasi terhadap kode server. *
 
 ### GET /health
 
-Publik, tanpa body. **200** `{"data":{"status":"ok","details":{"database":"ready","storage":"ready","model":"not_checked"}}}` hanya jika login backend lolos pemeriksaan, versi migration wajib ditemukan, dan Storage melaporkan bucket `enrollment-audio` privat. Selain itu gunakan **503 SERVICE_UNAVAILABLE** dengan status di `error.details`. Status database adalah `ready|not_configured|unavailable|invalid_role|access_denied|migration_missing`. Status Storage adalah `ready|not_configured|unavailable|bucket_missing|bucket_public`. Status model selalu `not_checked`. Respons tidak mengandung kredensial atau pesan galat upstream.
+Publik, tanpa body. **200** `{"data":{"status":"ok","details":{"database":"ready","storage":"ready","model":"not_checked"}}}` hanya jika login backend lolos pemeriksaan, versi migration wajib ditemukan, dan Storage melaporkan bucket `enrollment-audio` privat. Selain itu gunakan **503 SERVICE_UNAVAILABLE** dengan status di `error.details`. Status database adalah `ready|not_configured|unavailable|invalid_role|access_denied|migration_missing`. Status Storage adalah `ready|not_configured|unavailable|bucket_missing|bucket_public`. Status model adalah `not_checked|loading|unavailable|ready`. Jika model dikonfigurasi, HTTP 200 juga memerlukan status model `ready`. Pemeriksaan kualitas audio tidak bergantung pada status model. Respons tidak mengandung kredensial atau pesan galat upstream.
 
 ### GET /health/live
 

@@ -48,7 +48,7 @@ Untuk menjalankan di laptop/server yang Anda kelola, file lokal ada di `backend/
 | `SUPABASE_STORAGE_KEY` | Secret key Supabase dengan awalan `sb_secret_` untuk pemeriksaan bucket privat `enrollment-audio`. Jangan gunakan pada frontend. |
 | `ADMIN_CODE` | Isi secara privat untuk mengaktifkan akses dosen. Lihat [uji akses dosen](admin-access-testing.md). |
 
-Konfigurasi yang diisi diperiksa formatnya saat startup. Pesan kesalahan menyebut nama pengaturan, tanpa nilainya. Revisi model ditetapkan pada desain database. Tahap ini belum memiliki pengaturan bobot atau loader model.
+Konfigurasi yang diisi diperiksa formatnya saat startup. Pesan kesalahan menyebut nama pengaturan, tanpa nilainya. Instalasi model opsional dan pengaturan cache dijelaskan di [panduan audio dan model](audio-model-testing.md).
 
 ## Dokumentasi dan health
 
@@ -78,4 +78,4 @@ Pengujian fondasi dilakukan pada lingkungan **Linux Codex** dengan Python 3.12.1
   }
   ```
 
-Readiness mengembalikan HTTP **200** saat PostgreSQL dan Storage sama-sama `ready`. Model selalu `not_checked`. Enrollment, inferensi, absensi, frontend panel dosen, dan realtime belum tersedia.
+Readiness mengembalikan HTTP **200** saat PostgreSQL dan Storage siap, serta model siap jika dikonfigurasi. Tanpa konfigurasi model, status model adalah `not_checked`. Pemeriksaan kualitas audio dapat diuji terpisah dari model. Enrollment, pencatatan absensi, frontend panel dosen, dan realtime belum tersedia.

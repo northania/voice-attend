@@ -1,28 +1,39 @@
+import asyncio
 from collections import deque
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from .admin import router as admin_router
 from .api import APIError, api_error_response
+from .audio_routes import router as audio_router
 from .config import Settings
 from .connections import open_connections
 from .health import router as health_router
+from .model import ModelService
 from .sessions import router as sessions_router
 
 
 def create_app() -> FastAPI:
     settings = Settings.load()
+    model = ModelService(settings.model_device, settings.model_cache_dir)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         async with open_connections(settings) as connections:
             app.state.database, app.state.storage = connections
-            yield
+            model_task = asyncio.create_task(model.initialize())
+            try:
+                yield
+            finally:
+                model_task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await model_task
 
     app = FastAPI(title="VoiceAttend API", lifespan=lifespan)
     app.state.settings = settings
+    app.state.model = model
     app.state.admin_attempts = deque()
     app.add_exception_handler(APIError, api_error_response)
     if settings.frontend_origins:
@@ -36,5 +47,6 @@ def create_app() -> FastAPI:
         )
     app.include_router(health_router)
     app.include_router(admin_router)
+    app.include_router(audio_router)
     app.include_router(sessions_router)
     return app

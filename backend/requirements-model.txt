@@ -1,0 +1,6 @@
+# Install the matching CPU or CUDA PyTorch wheels first. See docs/audio-model-testing.md.
+-c requirements.txt
+torch==2.11.0
+torchaudio==2.11.0
+speechbrain==1.1.2
+huggingface-hub==0.36.2

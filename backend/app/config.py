@@ -1,4 +1,5 @@
 import os
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import SplitResult, urlsplit
@@ -6,6 +7,7 @@ from urllib.parse import SplitResult, urlsplit
 from dotenv import dotenv_values
 
 ENV_FILE = Path(__file__).resolve().parents[1] / ".env"
+DEFAULT_MODEL_CACHE = Path.home() / ".cache" / "voiceattend" / "model"
 
 
 def parse_url(name: str, value: str, schemes: tuple[str, ...]) -> SplitResult:
@@ -47,6 +49,8 @@ class Settings:
     supabase_url: str | None = field(repr=False)
     supabase_storage_key: str | None = field(repr=False)
     admin_code: str | None = field(repr=False)
+    model_device: str | None = None
+    model_cache_dir: Path = DEFAULT_MODEL_CACHE
 
     @classmethod
     def load(cls) -> "Settings":
@@ -84,4 +88,11 @@ class Settings:
         if admin_code and (not admin_code.strip() or len(admin_code) > 128):
             raise ValueError("ADMIN_CODE harus berisi 1–128 karakter dan tidak boleh kosong.")
 
-        return cls(frontend_origins, database_url, supabase_url, storage_key, admin_code)
+        device = values.get("MODEL_DEVICE") or None
+        if device is not None and not re.fullmatch(r"cpu|cuda(?::[0-9]+)?", device):
+            raise ValueError("MODEL_DEVICE harus cpu, cuda, atau cuda:N.")
+        cache_dir = values.get("MODEL_CACHE_DIR")
+        return cls(
+            frontend_origins, database_url, supabase_url, storage_key, admin_code, device,
+            Path(cache_dir).expanduser() if cache_dir else DEFAULT_MODEL_CACHE,
+        )
