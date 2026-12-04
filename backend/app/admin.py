@@ -1,7 +1,6 @@
 import asyncio
 import hashlib
 import hmac
-import json
 import re
 import secrets
 from collections import deque
@@ -15,28 +14,14 @@ import psycopg
 from fastapi import APIRouter, Depends, Request, Response
 from fastapi.responses import JSONResponse
 
+from .api import APIError, NO_STORE, read_json
+
 router = APIRouter(prefix="/api/v1/admin", tags=["admin"])
 COOKIE_NAME = "va_admin"
 COOKIE_PATH = "/api/v1/admin"
 LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1"}
-NO_STORE = {"Cache-Control": "no-store"}
 ATTEMPT_LIMIT = 5
 ATTEMPT_WINDOW = 60
-MAX_REQUEST_BYTES = 4096
-
-
-class AdminError(Exception):
-    def __init__(self, status: int, code: str, message: str, *, details=None, retry_after=None):
-        self.status = status
-        self.body = {"error_code": code, "message": message, "details": details or {}}
-        self.retry_after = retry_after
-
-
-async def admin_error_response(_request: Request, error: AdminError) -> JSONResponse:
-    headers = dict(NO_STORE)
-    if error.retry_after is not None:
-        headers["Retry-After"] = str(error.retry_after)
-    return JSONResponse({"error": error.body}, status_code=error.status, headers=headers)
 
 
 def require_mutation_origin(request: Request) -> None:
@@ -48,29 +33,18 @@ def require_mutation_origin(request: Request) -> None:
         or origins[0] not in allowed
         or (url.scheme != "https" and url.hostname not in LOOPBACK_HOSTS)
     ):
-        raise AdminError(403, "ORIGIN_FORBIDDEN", "Origin permintaan tidak diizinkan.")
+        raise APIError(403, "ORIGIN_FORBIDDEN", "Origin permintaan tidak diizinkan.")
 
 
 async def read_code(request: Request) -> bytes:
-    media_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
-    if media_type != "application/json":
-        raise AdminError(415, "UNSUPPORTED_CONTENT_TYPE", "Permintaan harus memakai JSON.")
-    data = bytearray()
-    async for chunk in request.stream():
-        if len(data) + len(chunk) > MAX_REQUEST_BYTES:
-            raise AdminError(400, "INVALID_REQUEST", "Ukuran permintaan tidak valid.")
-        data.extend(chunk)
-    try:
-        payload = json.loads(data.decode("utf-8"))
-    except (ValueError, RecursionError):
-        raise AdminError(400, "INVALID_REQUEST", "JSON tidak valid.") from None
+    payload = await read_json(request)
     code = payload.get("code") if isinstance(payload, dict) else None
     if isinstance(code, str) and 1 <= len(code) <= 128 and code.strip():
         try:
             return code.encode("utf-8")
         except UnicodeEncodeError:
             pass
-    raise AdminError(422, "VALIDATION_ERROR", "Kode harus berisi 1–128 karakter.", details={"field": "code"})
+    raise APIError(422, "VALIDATION_ERROR", "Kode harus berisi 1–128 karakter.", details={"field": "code"})
 
 
 def check_code(attempts: deque[float], supplied: bytes, configured: str) -> None:
@@ -78,14 +52,14 @@ def check_code(attempts: deque[float], supplied: bytes, configured: str) -> None
     while attempts and now - attempts[0] >= ATTEMPT_WINDOW:
         attempts.popleft()
     if len(attempts) >= ATTEMPT_LIMIT:
-        raise AdminError(
+        raise APIError(
             429, "TOO_MANY_ATTEMPTS", "Terlalu banyak percobaan kode.",
             retry_after=ceil(ATTEMPT_WINDOW - (now - attempts[0])),
         )
     expected_hash = hashlib.sha256(configured.encode("utf-8")).digest()
     if not hmac.compare_digest(hashlib.sha256(supplied).digest(), expected_hash):
         attempts.append(now)
-        raise AdminError(401, "INVALID_ADMIN_CODE", "Kode admin keliru.")
+        raise APIError(401, "INVALID_ADMIN_CODE", "Kode admin keliru.")
 
 
 def cookie_token(request: Request) -> str | None:
@@ -97,8 +71,8 @@ def token_hash(token: str) -> bytes:
     return hashlib.sha256(token.encode("ascii")).digest()
 
 
-def database_unavailable() -> AdminError:
-    return AdminError(503, "SERVICE_UNAVAILABLE", "Akses admin belum dapat dikonfirmasi.")
+def database_unavailable() -> APIError:
+    return APIError(503, "SERVICE_UNAVAILABLE", "Akses admin belum dapat dikonfirmasi.")
 
 
 async def session_query(request: Request, sql: str, params: tuple) -> tuple | None:
@@ -131,7 +105,7 @@ async def require_admin(request: Request) -> tuple[UUID, datetime]:
         session = await find_session(request, token)
         if session is not None:
             return session
-    raise AdminError(401, "ADMIN_ACCESS_REQUIRED", "Akses dosen diperlukan.")
+    raise APIError(401, "ADMIN_ACCESS_REQUIRED", "Akses dosen diperlukan.")
 
 
 def access_response(expires_at: datetime) -> JSONResponse:
@@ -149,7 +123,7 @@ def cookie_attributes(request: Request) -> dict:
 async def open_access(request: Request) -> JSONResponse:
     configured = request.app.state.settings.admin_code
     if not configured:
-        raise AdminError(503, "SERVICE_UNAVAILABLE", "Akses dosen belum dikonfigurasi.")
+        raise APIError(503, "SERVICE_UNAVAILABLE", "Akses dosen belum dikonfigurasi.")
     supplied = await read_code(request)
     check_code(request.app.state.admin_attempts, supplied, configured)
 

@@ -14,3 +14,5 @@ Tahap berikut dikerjakan berurutan dengan data uji rekaan. Jalankan pengujian ti
 | 8 · Realtime dan uji alur lengkap | Hubungkan invalidasi setelah commit ke SSE publik/admin dan refetch UI, lalu uji alur dari pendaftaran hingga ekspor. | Dua browser memperbarui pilihan mahasiswa, sesi, dan rekap. Uji race fetch awal, reconnect, batas jadwal tanpa tulis database, kehilangan notifikasi, serta penguncian panel saat stream aktif. |
 
 Acuan tahap implementasi ada di [desain database](database.md), [kontrak API](api-contract.md), [integrasi frontend](frontend-integration.md), dan [audit model](model-audit.md).
+
+Pengujian backend pembuatan, pembacaan, dan penutupan sesi dari laptop dijelaskan di [uji sesi Windows CMD](session-testing.md).
