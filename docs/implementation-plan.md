@@ -16,3 +16,5 @@ Tahap berikut dikerjakan berurutan dengan data uji rekaan. Jalankan pengujian ti
 Acuan tahap implementasi ada di [desain database](database.md), [kontrak API](api-contract.md), [integrasi frontend](frontend-integration.md), dan [audit model](model-audit.md).
 
 Pengujian backend pembuatan, pembacaan, dan penutupan sesi dari laptop dijelaskan di [uji sesi Windows CMD](session-testing.md).
+
+Pada tahap 3, pengguna melaporkan uji manual backend dari Windows dengan Supabase remote. Pembuatan sesi dan replay sama-sama menghasilkan HTTP 201 dengan respons identik. Detail publik mengembalikan HTTP 200 sebelum dan sesudah penutupan manual, dengan status `active` lalu `closed`. Kunci panel menghasilkan HTTP 204. [Hasil uji manual](session-testing.md#hasil-uji-manual-yang-dilaporkan-pengguna)

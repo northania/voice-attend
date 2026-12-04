@@ -139,6 +139,24 @@ Skrip membaca semua halaman daftar sesi dan memilih nomor pertemuan yang belum d
 
 Hasil yang diharapkan adalah buka akses **200**, buat dan replay **201** dengan hasil yang sama, serta status `scheduled` pada hasil pembuatan, lalu `active` pada detail publik. Penutupan mengembalikan **200** dan detail berikutnya menunjukkan `closed`. Kunci panel mengembalikan **204**. Jika perintah dihentikan setelah pembuatan, sesi demo tetap tersimpan dan berakhir otomatis pada jam selesai.
 
+## Hasil uji manual yang dilaporkan pengguna
+
+Pengguna menjalankan alur ini dari laptop Windows dengan database Supabase remote yang sudah tersedia. Hasil berikut berasal dari laporan pengguna. Alur remote tidak dijalankan ulang dari Codex Cloud.
+
+| Langkah | Hasil aktual |
+| --- | --- |
+| Buka akses | HTTP 200 |
+| Buat sesi | HTTP 201, status `scheduled` |
+| Replay pembuatan | HTTP 201, hasil sama (`True`) |
+| Detail publik sebelum penutupan | HTTP 200 |
+| Status sebelum ditutup | `active` |
+| Tutup sesi | HTTP 200 |
+| Detail publik setelah penutupan | HTTP 200 |
+| Status sesudah ditutup | `closed` |
+| Kunci panel | HTTP 204 |
+
+## Tes otomatis
+
 Untuk tes otomatis, dari root checkout jalankan perintah di bawah. Suite default tidak memakai Supabase remote. Tes integrasi PostgreSQL bersifat opsional dan memerlukan fixture loopback terpisah.
 
 ```bat
