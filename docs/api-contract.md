@@ -19,7 +19,7 @@ Sukses JSON memakai `{"data":...}`. Galat memakai `{"error":{"error_code":"VALID
 
 Pendaftaran, verifikasi, pembuatan sesi, penutupan sesi, dan koreksi wajib memakai header `Idempotency-Key` berupa UUID per aksi. Bila hilang atau salah, kembalikan `400 IDEMPOTENCY_KEY_REQUIRED` atau `400 IDEMPOTENCY_KEY_INVALID`. Retry timeout, gangguan sementara, atau `409 REQUEST_IN_PROGRESS` menggunakan key dan payload yang sama selama 24 jam. Server mencocokkan hash field kanonis dan byte audio, bukan encoding multipart. Key sama dengan payload berbeda mendapat `409 IDEMPOTENCY_KEY_REUSED`. Terapkan otorisasi sebelum replay admin. Karena kode admin mewakili satu panel yang sama, key operasi admin tetap dapat dipakai setelah membuka kembali panel. Setelah penyimpanan sukses, server mengulang status/body yang sama tanpa menulis ulang. Kegagalan bisnis terminal setelah reservasi juga stabil saat replay. Kegagalan sementara dapat dilanjutkan dengan key sama lewat lease/fence; respons 503 menyatakan keberhasilan belum terkonfirmasi. Key kedaluwarsa yang masih tercatat menghasilkan `409 IDEMPOTENCY_KEY_EXPIRED`. Jaminan replay berakhir setelah 24 jam. UI merekonsiliasi keadaan sebelum membuat aksi baru setelah periode itu. Key baru hanya untuk aksi baru, termasuk klip yang diganti.
 
-GET, ekspor, dan pemeriksaan kualitas dapat diulang tanpa key. Pembukaan dan penguncian panel mengikuti aturan cookie pada endpoint terkait.
+GET, ekspor, dan pemeriksaan kualitas dapat diulang tanpa key. Pembukaan dan penguncian panel mengikuti aturan cookie pada endpoint terkait. Untuk mutasi sesi yang terhenti setelah reservasi, ulangi dengan key yang sama setelah lease singkat berakhir. Finalisasi mutasi sesi juga membersihkan operasi sesi kedaluwarsa secara bertahap.
 
 ## Publik
 
@@ -80,6 +80,8 @@ Tanpa body. **200** `{"data":{"active":true,"expires_at":"2026-12-03T09:00:00Z"}
 ### DELETE /admin/access
 
 **Kunci panel**, tanpa body. Cabut sesi server saat cookie valid dan kedaluwarsakan cookie melalui `Set-Cookie` dengan nama, path dan atribut yang sama serta `Max-Age=0`. **204** tanpa body, termasuk bila sesi sudah dicabut atau cookie tidak ada. Contoh gagal **503 SERVICE_UNAVAILABLE** bila pencabutan belum terkonfirmasi. Retry dengan cookie yang sama. UI tetap menutup tampilan admin, tetapi tidak mengonfirmasi pencabutan server sampai berhasil.
+
+Panel dosen membaca daftar dan detail sesi melalui `GET /sessions` dan `GET /sessions/{session_id}` dengan proyeksi publik.
 
 ### POST /admin/sessions
 
