@@ -5,7 +5,9 @@ import subprocess
 import unittest
 import wave
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from threading import Event
+from time import time
 from unittest.mock import patch
 
 import httpx
@@ -13,6 +15,7 @@ import numpy as np
 
 from app.api import APIError
 from app.audio import SAMPLE_RATE, assess_quality, decode_pcm, prepare_audio
+from app.audio_temp import LEASE_FILE, PREFIX, remove_orphaned_audio, temporary_audio_directory
 from app.config import Settings
 from app.main import create_app
 
@@ -76,6 +79,19 @@ class AudioQualityTests(unittest.TestCase):
                     decode_pcm(b"fixture")
                 self.assertEqual(raised.exception.body["error_code"], "AUDIO_UNREADABLE")
         self.assertTrue(all(not path.parent.exists() for path in paths))
+
+    def test_startup_recovery_keeps_live_lease_and_removes_abandoned_audio(self):
+        with temporary_audio_directory() as active, TemporaryDirectory(dir=active.parent, prefix=PREFIX) as name:
+            abandoned = Path(name)
+            (abandoned / LEASE_FILE).write_bytes(b"1")
+            (abandoned / "audio").write_bytes(b"fixture")
+            with (
+                patch.object(Path, "glob", return_value=iter((active, abandoned))),
+                patch("app.audio_temp.ORPHAN_GRACE_SECONDS", 0),
+            ):
+                remove_orphaned_audio(active.parent, time() + 1)
+            self.assertTrue(active.exists())
+            self.assertFalse(abandoned.exists())
 
     def test_missing_ffmpeg_is_service_unavailable(self):
         with patch("app.audio.subprocess.run", side_effect=FileNotFoundError):
