@@ -1,8 +1,9 @@
-"""Idempotency for session mutations and their PostgreSQL results."""
+"""Shared idempotency reservation and atomic session operations."""
 
 import hashlib
 import json
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from typing import Any, NamedTuple
 from uuid import UUID, uuid4
 
@@ -13,6 +14,12 @@ from psycopg.types.json import Jsonb
 from .api import APIError
 
 ResponseData = tuple[int, dict[str, Any]]
+
+
+@dataclass(frozen=True)
+class Reservation:
+    id: UUID
+    fence: int
 
 
 class Operation(NamedTuple):
@@ -81,8 +88,8 @@ def existing_response(operation: Operation, digest: bytes) -> ResponseData | Non
 
 
 async def reserve(
-    db: psycopg.AsyncConnection, scope: str, key: UUID, digest: bytes,
-) -> int | ResponseData:
+    db: psycopg.AsyncConnection, scope: str, key: UUID, digest: bytes, *, lease_seconds: int = 15,
+) -> Reservation | ResponseData:
     async with db.transaction():
         cursor = await db.execute(
             """
@@ -91,17 +98,17 @@ async def reserve(
                 id, scope, key, request_hash, state, lease_until, fence,
                 created_at, expires_at, cleanup_pending
             )
-            SELECT %s, %s, %s, %s, 'running', now + interval '15 seconds', 1,
+            SELECT %s, %s, %s, %s, 'running', now + make_interval(secs => %s), 1,
                 now, now + interval '24 hours', false
             FROM stamp
             ON CONFLICT (scope, key) DO NOTHING
-            RETURNING fence
+            RETURNING id, fence
             """,
-            (uuid4(), scope, key, digest),
+            (uuid4(), scope, key, digest, lease_seconds),
         )
         inserted = await cursor.fetchone()
         if inserted:
-            return inserted[0]
+            return Reservation(*inserted)
 
         operation = await get_operation(db, scope, key)
         if operation is None:
@@ -120,12 +127,12 @@ async def reserve(
         await db.execute(
             """
             UPDATE voiceattend.api_operations
-            SET state = 'running', lease_until = clock_timestamp() + interval '15 seconds', fence = %s
+            SET state = 'running', lease_until = clock_timestamp() + make_interval(secs => %s), fence = %s
             WHERE id = %s
             """,
-            (operation.fence + 1, operation.id),
+            (lease_seconds, operation.fence + 1, operation.id),
         )
-        return operation.fence + 1
+        return Reservation(operation.id, operation.fence + 1)
 
 
 async def remove_expired_session_operations(db: psycopg.AsyncConnection, scope: str) -> None:
@@ -157,7 +164,7 @@ async def run_operation(
 
         async with db.transaction():
             operation = await get_operation(db, scope, key, lock=True)
-            if operation is None or operation.fence != reservation or not operation.leased or operation.expired:
+            if operation is None or operation.fence != reservation.fence or not operation.leased or operation.expired:
                 raise in_progress()
 
             # Business rejections raised by the mutation are terminal. If a future

@@ -1,7 +1,7 @@
 import asyncio
 import re
 from contextlib import asynccontextmanager
-from datetime import UTC, date, datetime, time
+from datetime import date, datetime, time
 from typing import Annotated, NamedTuple
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 
 from .admin import require_admin, require_mutation_origin
-from .api import APIError, NO_STORE, read_json
+from .api import APIError, NO_STORE, pagination, read_json, utc_string, validation_error
 from .operations import idempotency_key, parse_uuid, run_operation
 
 router = APIRouter(prefix="/api/v1", tags=["sessions"])
@@ -54,14 +54,6 @@ class Session(NamedTuple):
         }
 
 
-def utc_string(timestamp: datetime) -> str:
-    return timestamp.astimezone(UTC).isoformat().replace("+00:00", "Z")
-
-
-def validation_error(field: str, message: str = "Input tidak valid.") -> APIError:
-    return APIError(422, "VALIDATION_ERROR", message, details={"field": field})
-
-
 def not_found() -> APIError:
     return APIError(404, "SESSION_NOT_FOUND", "Sesi tidak ditemukan.")
 
@@ -71,25 +63,6 @@ def session_uuid(value: str) -> UUID:
         return parse_uuid(value)
     except ValueError:
         raise validation_error("session_id") from None
-
-
-def pagination(request: Request) -> tuple[int, int]:
-    values = []
-    for name, default in (("limit", 50), ("offset", 0)):
-        raw = request.query_params.get(name)
-        if raw is None:
-            values.append(default)
-            continue
-        if not re.fullmatch(r"[0-9]+", raw):
-            raise validation_error(name)
-        try:
-            values.append(int(raw))
-        except ValueError:
-            raise validation_error(name) from None
-    limit, offset = values
-    if not 1 <= limit <= 100:
-        raise validation_error("limit")
-    return limit, offset
 
 
 def parse_day(value: object) -> date:
