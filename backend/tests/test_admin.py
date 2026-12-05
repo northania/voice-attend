@@ -63,7 +63,7 @@ class AdminTests(unittest.IsolatedAsyncioTestCase):
             limited = await self.client.post(PATH, json={"code": CODE}, headers={"Origin": FRONTEND})
             self.assert_error(limited, 429, "TOO_MANY_ATTEMPTS")
             self.assertEqual(limited.headers["retry-after"], "60")
-            self.assertEqual(limited.headers["access-control-expose-headers"], "Retry-After")
+            self.assertIn("Retry-After", limited.headers["access-control-expose-headers"].split(", "))
             self.connection.execute.assert_not_awaited()
             now.return_value = 160
             self.assert_error(await self.client.post(PATH, json={"code": "wrong"}), 401, "INVALID_ADMIN_CODE")

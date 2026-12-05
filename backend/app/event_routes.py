@@ -16,6 +16,10 @@ from .events import MAX_STREAMS
 
 router = APIRouter(prefix="/api/v1", tags=["realtime"])
 HEARTBEAT_SECONDS = 30
+SSE_RESPONSES = {
+    200: {"content": {"text/event-stream": {"schema": {"type": "string"}}}},
+    503: {"description": "REALTIME_UNAVAILABLE"},
+}
 
 
 def unavailable() -> APIError:
@@ -100,12 +104,12 @@ def open_stream(request: Request, admin_id: UUID | None = None) -> EventResponse
     )
 
 
-@router.get("/events")
+@router.get("/events", response_class=StreamingResponse, responses=SSE_RESPONSES)
 async def public_events(request: Request) -> EventResponse:
     return open_stream(request)
 
 
-@router.get("/admin/events")
+@router.get("/admin/events", response_class=StreamingResponse, responses=SSE_RESPONSES)
 async def admin_events(
     request: Request, session: Annotated[tuple[UUID, datetime], Depends(require_admin)],
 ) -> EventResponse:

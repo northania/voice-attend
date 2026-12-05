@@ -13,7 +13,7 @@ from fastapi.responses import JSONResponse
 from .admin import require_admin, require_mutation_origin
 from .api import APIError, NO_STORE, pagination, read_json, utc_string, validation_error
 from .events import SESSIONS, notify
-from .operations import idempotency_key, parse_uuid, run_operation
+from .operations import IDEMPOTENCY_OPENAPI, idempotency_key, parse_uuid, run_operation
 
 router = APIRouter(prefix="/api/v1", tags=["sessions"])
 AdminSession = Annotated[tuple[UUID, datetime], Depends(require_admin)]
@@ -201,7 +201,7 @@ async def insert_session(
     return 201, detail_data(Session(*row), now)
 
 
-@router.post("/admin/sessions", status_code=201)
+@router.post("/admin/sessions", status_code=201, openapi_extra=IDEMPOTENCY_OPENAPI)
 async def create_session(request: Request, _admin: AdminSession) -> JSONResponse:
     require_mutation_origin(request)
     key = idempotency_key(request)
@@ -241,7 +241,7 @@ async def finish_session(db: psycopg.AsyncConnection, sid: UUID, admin_id: UUID)
     return 200, detail_data(session, now)
 
 
-@router.post("/admin/sessions/{session_id}/close")
+@router.post("/admin/sessions/{session_id}/close", openapi_extra=IDEMPOTENCY_OPENAPI)
 async def close_session(request: Request, session_id: str, admin: AdminSession) -> JSONResponse:
     require_mutation_origin(request)
     key = idempotency_key(request)

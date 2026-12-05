@@ -42,7 +42,7 @@ Untuk menjalankan di laptop/server yang Anda kelola, file lokal ada di `backend/
 
 | Nama | Pengisian |
 | --- | --- |
-| `FRONTEND_ORIGINS` | Biarkan kosong untuk same-origin. Untuk pengembangan lintas origin isi daftar origin HTTP(S) eksplisit yang dipisahkan koma, misalnya `http://localhost:5173`. Origin terdiri dari skema, host, dan port bila diperlukan, tanpa path. CORS mendukung kredensial hanya untuk origin yang terdaftar dan menolak wildcard saat startup. |
+| `FRONTEND_ORIGINS` | Biarkan kosong untuk same-origin. Untuk pengembangan lintas origin isi daftar origin HTTP(S) eksplisit yang dipisahkan koma, misalnya `http://127.0.0.1:5173`. Origin terdiri dari skema, host, dan port bila diperlukan, tanpa path. CORS mendukung kredensial hanya untuk origin yang terdaftar dan menolak wildcard saat startup. |
 | `DATABASE_URL` | URI PostgreSQL Supabase untuk login `voiceattend_app` sesuai panduan Supabase. |
 | `SUPABASE_URL` | URL HTTPS proyek Supabase untuk Storage. |
 | `SUPABASE_STORAGE_KEY` | Secret key Supabase dengan awalan `sb_secret_` untuk pemeriksaan bucket privat `enrollment-audio`. Jangan gunakan pada frontend. |

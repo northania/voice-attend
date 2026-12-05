@@ -18,8 +18,8 @@ from .connections import storage_status
 from .enrollment_storage import upload_recording
 from .enrollment_store import EnrollmentStore, Recording, enrollment_unavailable
 from .model import ModelInferenceError, ModelUnavailable
-from .multipart import read_multipart
-from .operations import Reservation, idempotency_key
+from .multipart import multipart_request_body, read_multipart
+from .operations import IDEMPOTENCY_OPENAPI, Reservation, idempotency_key
 
 router = APIRouter(prefix="/api/v1", tags=["enrollment"])
 MAX_BODY_BYTES = 61_000_000
@@ -149,7 +149,18 @@ async def save_enrollment(
     )
 
 
-@router.post("/enrollments", status_code=201)
+@router.post(
+    "/enrollments", status_code=201,
+    openapi_extra={
+        **IDEMPOTENCY_OPENAPI,
+        "requestBody": multipart_request_body(AUDIO_FIELDS, {
+            "name": {"type": "string", "minLength": 1, "maxLength": 60},
+            "nim": {"type": "string", "pattern": "^[0-9]{10}$"},
+            "consent_accepted": {"type": "string", "enum": ["true"]},
+            "consent_version": {"type": "string", "enum": [CONSENT_VERSION]},
+        }),
+    },
+)
 async def enroll(request: Request) -> JSONResponse:
     key = idempotency_key(request)
     form = await read_enrollment(request)

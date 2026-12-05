@@ -5,7 +5,7 @@ from fastapi.responses import JSONResponse
 
 from .api import APIError, NO_STORE
 from .audio import MAX_AUDIO_BYTES, prepare_audio
-from .multipart import read_multipart
+from .multipart import multipart_request_body, read_multipart
 
 router = APIRouter(prefix="/api/v1/audio", tags=["audio"])
 MAX_BODY_BYTES = 21_000_000
@@ -30,14 +30,7 @@ async def read_audio_upload(request: Request) -> bytearray:
 
 @router.post(
     "/quality",
-    openapi_extra={"requestBody": {
-        "required": True,
-        "content": {"multipart/form-data": {"schema": {
-            "type": "object",
-            "required": ["audio"],
-            "properties": {"audio": {"type": "string", "format": "binary"}},
-        }}},
-    }},
+    openapi_extra={"requestBody": multipart_request_body(("audio",))},
 )
 async def audio_quality(request: Request) -> JSONResponse:
     upload = await read_audio_upload(request)

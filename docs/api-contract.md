@@ -1,6 +1,6 @@
 # Kontrak API VoiceAttend
 
-Semua path relatif terhadap `/api/v1`, pada origin yang sama dengan frontend. JSON memakai snake_case. UUID memakai bentuk standar. Waktu keluaran ISO 8601 UTC, tanggal `YYYY-MM-DD`, jam masukan admin `HH:mm` dalam WIB. Parameter path yang bertipe UUID dan seluruh input divalidasi server. Contoh memakai data rekaan.
+Semua path relatif terhadap `/api/v1`. Gunakan origin yang sama atau origin frontend eksplisit sesuai [panduan handoff](frontend-handoff.md#origin-cookie-dan-cors). JSON memakai snake_case. UUID memakai bentuk standar. Waktu keluaran ISO 8601 UTC, tanggal `YYYY-MM-DD`, jam masukan admin `HH:mm` dalam WIB. Parameter path yang bertipe UUID dan seluruh input divalidasi server. Contoh memakai data rekaan.
 
 ## Format umum
 
@@ -13,7 +13,7 @@ Sukses JSON memakai `{"data":...}`. Galat memakai `{"error":{"error_code":"VALID
 - `ReportRow` = `{student:StudentChoice,attendance:Attendance}`. `Attempt` pada detail admin = `{id,submitted_at,finished_at,state,quality_passed,model_result,reason_code}`. Kolom hasil yang belum tersedia bernilai null. `Correction` = `{id,previous_status,new_status,reason,created_at}`, dengan status sebelumnya nullable.
 - Daftar berpaginasi menerima `limit` (1–100, default 50) dan `offset` (integer ≥0, default 0) serta memberi `{items,next_offset}`, dengan `next_offset:null` di akhir. Urutan mahasiswa `name,nim,id`, sesi `starts_at DESC,id`, rekap `name,nim,id`. `q` opsional ialah substring nama/NIM maksimal 60 karakter. Realtime mereset pencarian/halaman bila hasil perlu dibaca ulang.
 - Unggahan hanya multipart untuk audio, satu file per field, maksimum **20.000.000 byte per file**. Batasi body multipart, termasuk overhead, ke 21.000.000 byte untuk satu klip dan 61.000.000 byte untuk tiga klip. Terima audio WAV, WebM, Ogg, MP3, M4A/MP4, AAC, atau FLAC yang dapat didekode, termasuk rekaman browser. Validasi format melalui decoder ber-allowlist, bukan deklarasi MIME saja. `413 AUDIO_TOO_LARGE`, `415 AUDIO_FORMAT_UNSUPPORTED`, dan `422 AUDIO_UNREADABLE` berlaku untuk endpoint audio. Validasi kualitas lengkap memakai aturan UI dalam audit (durasi 2–30 detik, RMS, clipping, estimasi ucapan, dan rentang energi). Dekode mono 16 kHz dengan batas audit. Pendaftaran dan verifikasi memeriksa ulang klip saat submit.
-- Semua endpoint admin memerlukan cookie aktif dan mengembalikan `401 ADMIN_ACCESS_REQUIRED` bila akses hilang, kecuali operasi mengunci panel yang dapat diulang tanpa cookie. Mutasi memeriksa `Origin` origin aplikasi, dengan `403 ORIGIN_FORBIDDEN` untuk origin yang ditolak. Respons data dan admin memakai `Cache-Control: no-store`.
+- Endpoint admin memerlukan cookie aktif dan mengembalikan `401 ADMIN_ACCESS_REQUIRED` bila akses hilang. `POST /admin/access` membuka akses tanpa cookie, dan `DELETE /admin/access` dapat diulang tanpa cookie. Mutasi admin memeriksa `Origin` yang cocok dengan origin API atau daftar `FRONTEND_ORIGINS`, dengan `403 ORIGIN_FORBIDDEN` untuk origin yang ditolak. Mutasi melalui HTTP hanya diterima bila host API adalah loopback. Respons data dan admin memakai `Cache-Control: no-store`.
 
 ### Retry dan operasi tulis
 
@@ -47,7 +47,7 @@ Tanpa body. **200** mengembalikan `{session:Session,server_now}`. Contoh sukses 
 
 ### POST /sessions/{session_id}/verifications
 
-Multipart wajib `student_id` UUID dan `audio`. Setelah upload lengkap, backend menerima percobaan hanya bila sesi aktif dan mahasiswa terdaftar. Waktu penerimaan memakai jam PostgreSQL dan diurutkan dengan penutupan sesi serta pendaftaran mahasiswa. Percobaan yang diterima tepat waktu boleh selesai setelah penutupan. Retry dengan key dan payload yang sama melanjutkan percobaan semula, termasuk jika sesi sudah ditutup. Gunakan aturan idempotensi umum.
+Multipart wajib `student_id` UUID dan `audio`. Setelah upload lengkap, backend menerima percobaan hanya bila sesi aktif dan mahasiswa terdaftar. Waktu penerimaan memakai jam PostgreSQL dan diurutkan dengan penutupan sesi serta pendaftaran mahasiswa. Percobaan yang diterima tepat waktu boleh selesai setelah penutupan. Retry dengan key dan payload yang sama dapat melanjutkan percobaan yang sudah diterima server, termasuk setelah sesi tutup. Jika percobaan awal belum melewati admission, retry tetap harus memenuhi syarat sesi aktif. Gunakan aturan idempotensi umum.
 
 **200** mengembalikan `{attempt_id,quality,model_result,attendance_state,attendance_recorded_at}`. `model_result` adalah `HADIR|ULANGI|TOLAK|null`. `attendance_state` adalah `saved|already_recorded|not_recorded`. Waktu catatan hanya terisi untuk `saved` dan `already_recorded`.
 
