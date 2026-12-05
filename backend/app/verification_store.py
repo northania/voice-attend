@@ -12,6 +12,7 @@ from psycopg.types.json import Jsonb
 
 from .api import APIError, utc_string
 from .audio import AudioQuality
+from .events import REPORT, notify
 from .operations import Reservation, in_progress, reserve
 from .sessions import SESSION_COLUMNS, SESSION_TIMELINE_LOCK, Session, database_now, not_found
 from .verification_score import Decision
@@ -210,6 +211,7 @@ class VerificationStore:
                 "attendance_recorded_at": utc_string(recorded_at) if recorded_at else None,
             }}
             await finish_operation(db, reservation, 200, body)
+            await notify(db, REPORT, session_id)
         return body
 
     async def fail(
@@ -219,16 +221,20 @@ class VerificationStore:
             # When commit acknowledgement is lost, a completed row cannot
             # pass the ownership check and its replay remains authoritative.
             await lock_operation(db, reservation)
-            await db.execute(
+            updated = await db.execute(
                 """
                 UPDATE voiceattend.verification_attempts
                 SET state = 'failed', finished_at = greatest(clock_timestamp(), submitted_at),
                     quality_passed = %s, reason_code = %s, duration_ms = %s
                 WHERE operation_id = %s AND state = 'pending'
+                RETURNING session_id
                 """,
                 (quality.accepted if quality else None, error.body["error_code"],
                  quality.duration_ms if quality else None, reservation.id),
             )
+            row = await updated.fetchone()
+            if row is not None:
+                await notify(db, REPORT, row[0])
             if error.status >= 500:
                 await db.execute(
                     """
@@ -242,7 +248,7 @@ class VerificationStore:
 
     async def recover_expired(self) -> None:
         async with self.connection() as db, db.transaction():
-            await db.execute(
+            recovered = await db.execute(
                 """
                 WITH expired AS (
                     SELECT id FROM voiceattend.api_operations
@@ -257,9 +263,12 @@ class VerificationStore:
                 SET state = 'failed', finished_at = greatest(clock_timestamp(), submitted_at),
                     reason_code = 'PROCESSING_INTERRUPTED'
                 WHERE operation_id IN (SELECT id FROM released) AND state = 'pending'
+                RETURNING session_id
                 """,
                 (SCOPE,),
             )
+            for session_id in {row[0] for row in await recovered.fetchall()}:
+                await notify(db, REPORT, session_id)
             await db.execute(
                 """
                 WITH expired AS (

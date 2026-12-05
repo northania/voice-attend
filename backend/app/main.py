@@ -14,6 +14,8 @@ from .connections import open_connections
 from .enrollment import router as enrollment_router
 from .enrollment_storage import recover_enrollments
 from .enrollment_store import EnrollmentStore
+from .event_routes import router as event_router
+from .events import EventHub, listen
 from .health import router as health_router
 from .model import ModelService
 from .reports import router as reports_router
@@ -28,17 +30,20 @@ def create_app() -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        app.state.events = EventHub()
         async with open_connections(settings) as connections:
             app.state.database, app.state.storage = connections
             database, storage = connections
             tasks = [asyncio.create_task(model.initialize()), asyncio.create_task(recover_audio_files())]
             if database is not None:
                 tasks.append(asyncio.create_task(recover_verifications(VerificationStore(database))))
+                tasks.append(asyncio.create_task(listen(database, app.state.events)))
             if database is not None and storage is not None:
                 tasks.append(asyncio.create_task(recover_enrollments(EnrollmentStore(database), storage)))
             try:
                 yield
             finally:
+                app.state.events.offline()
                 for task in tasks:
                     task.cancel()
                 for task in tasks:
@@ -66,4 +71,5 @@ def create_app() -> FastAPI:
     app.include_router(sessions_router)
     app.include_router(reports_router)
     app.include_router(verification_router)
+    app.include_router(event_router)
     return app

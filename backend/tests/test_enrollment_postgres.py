@@ -25,6 +25,7 @@ from app.main import create_app
 from app.model import MODEL_REVISION, PIPELINE_VERSION
 from test_audio import synthetic_samples, wav_bytes
 from test_enrollment import FILES, FORM, PASSED, PATH
+from test_realtime import subscribe, wait_for_signal
 
 PORT = os.environ.get("VOICEATTEND_TEST_PG_PORT")
 
@@ -110,6 +111,7 @@ class EnrollmentPostgresTests(unittest.IsolatedAsyncioTestCase):
             return await cursor.fetchone()
 
     async def test_success_persists_metadata_and_replays_without_writes(self):
+        subscriber = await subscribe(self.app.state.events)
         key = uuid4()
         clips = [
             (field, (name, wav_bytes(synthetic_samples() * (1 - index / 10))))
@@ -118,6 +120,7 @@ class EnrollmentPostgresTests(unittest.IsolatedAsyncioTestCase):
         with patch("app.enrollment.prepare_audio", wraps=prepare_audio):
             response = await self.post(key, files=clips)
         self.assertEqual(response.status_code, 201, response.json())
+        await wait_for_signal(subscriber, ("students.changed", {}))
         data = response.json()["data"]
         sid = data["student"]["id"]
         self.assertEqual(self.uploads, 3)

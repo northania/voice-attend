@@ -15,6 +15,7 @@ from fastapi import APIRouter, Depends, Request, Response
 from fastapi.responses import JSONResponse
 
 from .api import APIError, NO_STORE, read_json
+from .events import REVOKED
 
 router = APIRouter(prefix="/api/v1/admin", tags=["admin"])
 COOKIE_NAME = "va_admin"
@@ -163,12 +164,15 @@ async def lock_access(request: Request) -> Response:
         await session_query(
             request,
             """
-            UPDATE voiceattend.admin_sessions
-            SET revoked_at = greatest(created_at, clock_timestamp())
-            WHERE token_hash = %s AND revoked_at IS NULL AND expires_at > clock_timestamp()
-            RETURNING id
+            WITH revoked AS (
+                UPDATE voiceattend.admin_sessions
+                SET revoked_at = greatest(created_at, clock_timestamp())
+                WHERE token_hash = %s AND revoked_at IS NULL AND expires_at > clock_timestamp()
+                RETURNING id
+            )
+            SELECT pg_notify(%s, id::text) FROM revoked
             """,
-            (token_hash(token),),
+            (token_hash(token), REVOKED),
         )
     response = Response(status_code=204, headers=NO_STORE)
     response.delete_cookie(COOKIE_NAME, **cookie_attributes(request))

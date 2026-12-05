@@ -19,8 +19,10 @@ from psycopg.conninfo import make_conninfo
 
 from app.config import Settings
 from app.connections import database_status
+from app.events import STUDENTS, notify
 from app.main import create_app
 from app.sessions import SESSION_TIMELINE_LOCK, WIB, insert_session
+from test_realtime import subscribe
 from test_sessions import ADMIN, BASE, PUBLIC
 
 PORT = os.environ.get("VOICEATTEND_TEST_PG_PORT")
@@ -127,6 +129,7 @@ class SessionPostgresTests(unittest.IsolatedAsyncioTestCase):
         scheduled = await self.fixture_session(self.now.date() + timedelta(days=1))
         self.assertEqual((await self.client.get(f"{PUBLIC}/{active}")).json()["data"]["session"]["status"], "active")
         close_path = f"{ADMIN}/{active}/close"
+        subscriber = await subscribe(self.app.state.events)
         key = uuid4()
         closed, simultaneous_close = await asyncio.gather(
             self.post(close_path, {}, key), self.post(close_path, {}),
@@ -139,6 +142,10 @@ class SessionPostgresTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(simultaneous_close.json()["data"]["session"], session)
         self.assertEqual((await self.post(close_path, {}, key)).json(), closed.json())
         self.assertEqual((await self.post(close_path, {})).json()["data"]["session"], session)
+        async with self.pool.connection() as db:
+            await notify(db, STUDENTS)
+        self.assertEqual(await asyncio.wait_for(subscriber.queue.get(), 3), ("sessions.changed", {}))
+        self.assertEqual(await asyncio.wait_for(subscriber.queue.get(), 3), ("students.changed", {}))
 
         ended_result = await self.post(f"{ADMIN}/{ended}/close", {})
         ended_session = ended_result.json()["data"]["session"]

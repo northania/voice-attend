@@ -38,6 +38,104 @@ Gunakan **SSE lewat backend**, dengan PostgreSQL `LISTEN/NOTIFY` untuk invalidas
 1. Saat membuka halaman, fetch data awal dan buka `EventSource` sesuai halaman. Listener database backend sudah aktif sebelum mengirim `sync` awal. Refetch setelah `sync` pertama agar perubahan di antara fetch awal dan subscription tidak terlewat. Setelah itu gabungkan notifikasi burst dengan debounce singkat, cegah respons lama menimpa hasil lebih baru, dan refetch endpoint terkait.
 2. Emit `students.changed` setelah commit pendaftaran, `sessions.changed` setelah pembuatan/penutupan sesi, dan `report.changed` setelah commit yang mengubah rekap atau detail percobaan. Pendaftaran baru mengirim invalidasi rekap untuk sesi yang aktif pada timestamp pendaftaran. Payload admin hanya membawa ID sesi, tanpa data pribadi. Gunakan notifikasi transaksional PostgreSQL agar perubahan hanya terlihat setelah commit. Stream admin perlu pemeriksaan sesi pada pengiriman event dan heartbeat, serta sinyal pencabutan internal agar stream aktif bisa ditutup.
 3. Gunakan `server_now` untuk memperkirakan timer refetch pada batas jadwal terdekat. Pada filter aktif yang kosong, jadwalkan dari sesi terjadwal yang tersedia pada daftar sesi. Gunakan `sync` tiap 30 detik serta refetch ketika tab kembali terlihat untuk mengoreksi drift, perubahan alami jadwal, dan notifikasi yang terlewat. Refetch pilihan mahasiswa, sesi, atau rekap sesuai konteks stream. Pertahankan data sebelumnya saat reconnect dengan indikator pembaruan tertunda.
-4. Biarkan `EventSource` menyambung ulang selama halaman aktif. Jika koneksi listener DB terputus, backend menutup stream terkait agar klien menyambung ulang dan melakukan refetch saat `sync`. Bila stream admin gagal berulang, cek `GET /admin/access`; jika akses berakhir, tutup stream. Stop stream saat halaman ditinggalkan atau panel dikunci.
+4. Biarkan `EventSource` menyambung ulang selama halaman aktif. Jika listener DB terputus, backend menutup stream, sehingga klien bisa menerima `sync` baru dan melakukan refetch saat tersambung kembali. Bila `readyState` menjadi `CLOSED` setelah kegagalan handshake seperti HTTP 503, buat ulang `EventSource` dengan jeda bertahap selama halaman masih aktif. Untuk stream admin, cek `GET /admin/access` sebelum membuka ulang. Jika responsnya 401, tutup stream, bersihkan panel, dan minta akses lagi. Stop stream saat halaman ditinggalkan atau panel dikunci.
 
 SSE memerlukan koneksi HTTP panjang, proxy yang tidak melakukan buffering, dan koneksi PostgreSQL listener khusus dengan sesi stabil (hindari pooler transaksi untuk `LISTEN`). Tidak ada antrean event persisten, dan jadwal refresh mengandalkan timer serta heartbeat. API snapshot tetap menjadi sumber tampilan. Gunakan satu stream per konteks aktif agar jumlah koneksi tetap kecil.
+
+
+Backend juga memeriksa batas waktu mulai dan selesai memakai jam PostgreSQL sekitar setiap dua detik dan mengirim `sessions.changed`. Untuk panel, sinyal ini juga menjadi alasan membaca ulang rekap sesi yang sedang ditampilkan. Demo didukung untuk satu worker. Setiap worker memiliki listener, antrean, dan pemeriksaan jadwal sendiri, sehingga deployment multi-worker belum diverifikasi dan sinyal jadwal bisa berulang ketika berpindah worker. Notifikasi PostgreSQL dan antrean SSE tidak menyimpan histori. Reconnect, termasuk sesudah restart, membaca ulang snapshot.
+
+Contoh koneksi publik dan admin berikut mengasumsikan satu origin. Untuk frontend pada origin berbeda yang masih satu site, konfigurasikan origin eksplisit di `FRONTEND_ORIGINS`. Gunakan `withCredentials: true` untuk stream admin dan `credentials: "include"` untuk fetch admin. Cookie panel memakai `SameSite=Strict`, sehingga frontend lintas site memerlukan penempatan yang sesuai sebelum bisa memakai cookie.
+
+Contoh berikut menggabungkan invalidasi selama 250 ms dan menjaga satu refetch aktif per stream. Callback `fetchSnapshot` mengambil data dari endpoint biasa, memakai ID sesi dan halaman yang masih dipilih, serta membuang respons jika konteks sudah berubah. Callback harus menghormati sinyal pembatalan. Simpan fungsi `stop` yang dikembalikan untuk dipanggil saat meninggalkan halaman atau mengunci panel.
+
+```javascript
+function startEvents({ api, admin, selectedSessionId, fetchSnapshot, onLocked }) {
+  const path = admin ? "/admin/events" : "/events";
+  const abort = new AbortController();
+  const pending = new Set();
+  let source, refreshTimer, reconnectTimer;
+  let fetching = false;
+  let delay = 1000;
+
+  function schedule(...resources) {
+    if (abort.signal.aborted) return;
+    resources.forEach(resource => pending.add(resource));
+    if (fetching || refreshTimer || !pending.size) return;
+    refreshTimer = setTimeout(async () => {
+      refreshTimer = undefined;
+      fetching = true;
+      const resources = Array.from(pending);
+      pending.clear();
+      try {
+        await fetchSnapshot(resources, abort.signal);
+      } catch {
+        // The page can surface snapshot errors in its own fetch callback.
+      } finally {
+        fetching = false;
+        schedule();
+      }
+    }, 250);
+  }
+
+  function stop() {
+    abort.abort();
+    source?.close();
+    clearTimeout(refreshTimer);
+    clearTimeout(reconnectTimer);
+  }
+
+  function locked() {
+    stop();
+    onLocked();
+  }
+
+  function retry() {
+    if (abort.signal.aborted || reconnectTimer) return;
+    reconnectTimer = setTimeout(async () => {
+      try {
+        if (admin) {
+          const status = await fetch(api + "/admin/access", {
+            credentials: "include", signal: abort.signal,
+          });
+          if (status.status === 401) return locked();
+          if (!status.ok) return;
+        }
+        if (!abort.signal.aborted) connect();
+      } catch {
+        // A transient network failure keeps this stream eligible for retry.
+      } finally {
+        reconnectTimer = undefined;
+        if (source.readyState === EventSource.CLOSED) retry();
+      }
+    }, delay);
+    delay = Math.min(delay * 2, 15000);
+  }
+
+  function connect() {
+    source?.close();
+    const stream = new EventSource(api + path, { withCredentials: admin });
+    source = stream;
+    stream.addEventListener("sync", () => {
+      delay = 1000;
+      schedule(...(admin ? ["sessions", "report"] : ["sessions", "students"]));
+    });
+    stream.addEventListener("sessions.changed", () =>
+      admin ? schedule("sessions", "report") : schedule("sessions"));
+    if (admin) {
+      stream.addEventListener("report.changed", event => {
+        if (JSON.parse(event.data).session_id === selectedSessionId()) schedule("report");
+      });
+      stream.addEventListener("admin.locked", locked);
+    } else {
+      stream.addEventListener("students.changed", () => schedule("students"));
+    }
+    stream.addEventListener("error", () => {
+      if (source === stream && stream.readyState === EventSource.CLOSED) retry();
+    });
+  }
+
+  connect();
+  return stop;
+}
+```

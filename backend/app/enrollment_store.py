@@ -9,6 +9,7 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from .api import APIError, utc_string
+from .events import REPORT, STUDENTS, notify
 from .model import MODEL_REVISION, PIPELINE_VERSION
 from .operations import Reservation, in_progress, reserve
 from .sessions import SESSION_TIMELINE_LOCK, database_now
@@ -175,6 +176,14 @@ class EnrollmentStore:
                 WHERE id = %s AND scope = %s AND fence = %s
                 """,
                 (Jsonb(result), bool(remaining), remaining, attempt.id, SCOPE, attempt.fence),
+            )
+            await notify(db, STUDENTS)
+            await db.execute(
+                """
+                SELECT pg_notify(%s, id::text) FROM voiceattend.sessions
+                WHERE starts_at <= %s AND ends_at > %s AND closed_at IS NULL
+                """,
+                (REPORT, now, now),
             )
         return result
 

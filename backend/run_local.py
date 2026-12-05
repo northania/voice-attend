@@ -16,6 +16,7 @@ if __name__ == "__main__":
         factory=True,
         host="127.0.0.1",
         port=8000,
+        timeout_graceful_shutdown=5,
     )
 
     with asyncio.Runner(loop_factory=loop_factory) as runner:

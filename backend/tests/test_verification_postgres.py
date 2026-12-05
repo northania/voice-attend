@@ -19,6 +19,7 @@ from app.model import ModelUnavailable
 from app.sessions import WIB
 from app.verification_score import decide
 from app.verification_store import SCOPE, VerificationStore, verification_unavailable
+from test_realtime import subscribe, wait_for_signal
 from test_verification import AUDIO, BASE, PASSED, REJECTED
 
 PORT = os.environ.get("VOICEATTEND_TEST_PG_PORT")
@@ -154,9 +155,11 @@ class VerificationPostgresTests(unittest.IsolatedAsyncioTestCase):
         self.decode.assert_not_awaited()
 
     async def test_quality_failure_and_rejected_decisions_keep_separate_attempts(self):
+        subscriber = await subscribe(self.app.state.events, uuid4())
         self.decode.return_value = REJECTED
         invalid = await self.verify()
         self.assertEqual(invalid.status_code, 200)
+        await wait_for_signal(subscriber, ("report.changed", {"session_id": str(self.sid)}))
         self.assertIsNone(invalid.json()["data"]["model_result"])
         self.app.state.model.embedding.assert_not_awaited()
         self.decode.return_value = PASSED
