@@ -10,6 +10,7 @@ from fastapi.responses import JSONResponse, Response
 
 from .admin import require_mutation_origin
 from .api import NO_STORE, pagination, read_json, utc_string, validation_error
+from .events import REPORT, notify
 from .operations import idempotency_key, parse_uuid, run_operation
 from .reports_store import (
     ReportRow, correct_attendance, participant_history, participant_row, report_rows, report_snapshot, session_snapshot,
@@ -82,7 +83,9 @@ async def post_correction(request: Request, session_id: str, student_id: str, ad
 
     async with session_connection(request) as db:
         async def mutate():
-            return await correct_attendance(db, sid, student, admin[0], status, reason)
+            response = await correct_attendance(db, sid, student, admin[0], status, reason)
+            await notify(db, REPORT, sid)
+            return response
 
         response_status, body = await run_operation(db, CORRECTION_SCOPE, key, payload, mutate)
     return JSONResponse(body, status_code=response_status, headers=NO_STORE)

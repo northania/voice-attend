@@ -12,6 +12,7 @@ from fastapi.responses import JSONResponse
 
 from .admin import require_admin, require_mutation_origin
 from .api import APIError, NO_STORE, pagination, read_json, utc_string, validation_error
+from .events import SESSIONS, notify
 from .operations import idempotency_key, parse_uuid, run_operation
 
 router = APIRouter(prefix="/api/v1", tags=["sessions"])
@@ -208,7 +209,9 @@ async def create_session(request: Request, _admin: AdminSession) -> JSONResponse
     meeting, day, starts_at, ends_at = parse_creation(payload)
     async with session_connection(request) as db:
         async def mutate():
-            return await insert_session(db, meeting, day, starts_at, ends_at)
+            response = await insert_session(db, meeting, day, starts_at, ends_at)
+            await notify(db, SESSIONS)
+            return response
 
         status, body = await run_operation(db, "admin:sessions:create", key, payload, mutate)
     return JSONResponse(body, status_code=status, headers=NO_STORE)
@@ -234,6 +237,7 @@ async def finish_session(db: psycopg.AsyncConnection, sid: UUID, admin_id: UUID)
             (now, admin_id, sid),
         )
         session = session._replace(closed_at=now)
+        await notify(db, SESSIONS)
     return 200, detail_data(session, now)
 
 

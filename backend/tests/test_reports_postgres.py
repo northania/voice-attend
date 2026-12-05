@@ -28,6 +28,7 @@ from app.sessions import WIB
 from app.verification_score import decide
 from app.verification_store import VerificationStore, lock_attendance_pair, verification_unavailable
 from test_reports import CODE, ORIGIN
+from test_realtime import subscribe, wait_for_signal
 
 PORT = os.environ.get("VOICEATTEND_TEST_PG_PORT")
 
@@ -180,6 +181,7 @@ class ReportsPostgresTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(missing.json()["error"]["error_code"], "SESSION_NOT_FOUND")
 
     async def test_closed_correction_preserves_first_time_and_audits_same_status(self):
+        subscriber = await subscribe(self.app.state.events, self.admin_id)
         day = self.now.date() - timedelta(days=1)
         boundary = datetime.combine(day, time(12), WIB)
         sid = await self.seed_session(day, closed_at=boundary)
@@ -188,6 +190,7 @@ class ReportsPostgresTests(unittest.IsolatedAsyncioTestCase):
         key = uuid4()
         first = await self.correct(sid, student, reason="  Catatan awal  ", key=key)
         self.assertEqual(first.status_code, 201, first.text)
+        await wait_for_signal(subscriber, ("report.changed", {"session_id": str(sid)}))
         data = first.json()["data"]
         self.assertEqual(data["attendance"]["source"], "manual")
         self.assertIsNone(data["correction"]["previous_status"])
