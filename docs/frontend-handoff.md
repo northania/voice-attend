@@ -1,6 +1,6 @@
 # Handoff backend VoiceAttend
 
-Panduan ini mengikuti route dan serializer backend. Semua path singkat di bawah memakai prefix `/api/v1`. Gunakan [kontrak API](api-contract.md) untuk field lengkap, [integrasi frontend](frontend-integration.md) untuk contoh EventSource, dan [alur halaman](page-flows.md) untuk navigasi dan state wireframe.
+Panduan ini merangkum urutan integrasi. [Kontrak API](api-contract.md) adalah acuan untuk request, respons, dan galat. Lihat [integrasi frontend](frontend-integration.md) dan [alur halaman](page-flows.md) untuk state UI. Semua path singkat di bawah memakai prefix `/api/v1`. Base URL loopback hanya berlaku di perangkat tempat backend berjalan.
 
 ## Jalankan di Windows CMD
 
@@ -42,20 +42,46 @@ Isi satu baris berikut di `backend\.env`, lalu restart backend.
 FRONTEND_ORIGINS=http://127.0.0.1:5173
 ```
 
-Setelah dosen membuka panel, gunakan kredensial browser untuk pemeriksaan akses dan stream admin. Gunakan opsi fetch yang sama untuk login, mutasi, dan logout admin.
+Gunakan kode dari input dosen untuk membuka panel, lalu sambungkan stream jika login berhasil. Gunakan kredensial browser juga untuk pemeriksaan akses, mutasi, unduh CSV, dan logout admin. Gabungkan refetch dan tangani reconnect sesuai [contoh lengkap](frontend-integration.md#realtime).
 
 ```javascript
 const apiBase = "http://127.0.0.1:8000/api/v1";
-const access = await fetch(apiBase + "/admin/access", { credentials: "include" });
-if (access.ok) {
-  const adminEvents = new EventSource(apiBase + "/admin/events", { withCredentials: true });
-  // Pasang handler dan tutup stream sesuai bagian SSE.
+async function openPanel(codeFromInput) {
+  return fetch(apiBase + "/admin/access", {
+    method: "POST",
+    credentials: "include",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ code: codeFromInput }),
+  });
+}
+function connectAdminEvents(refetch, clearPanel) {
+  const stream = new EventSource(apiBase + "/admin/events", { withCredentials: true });
+  stream.addEventListener("sync", refetch);
+  stream.addEventListener("admin.locked", () => {
+    stream.close();
+    clearPanel();
+  });
+  return () => stream.close();
+}
+function connectPublicEvents(refetch) {
+  const stream = new EventSource(apiBase + "/events");
+  for (const type of ["sync", "students.changed", "sessions.changed"]) {
+    stream.addEventListener(type, refetch);
+  }
+  return () => stream.close();
 }
 ```
 
 Cookie `va_admin` bersifat host-only, `HttpOnly`, `SameSite=Strict`, ber-path `/api/v1/admin`, dan `Secure` ketika API melihat HTTPS. HTTP loopback tidak memakai atribut `Secure`. Sesi berlangsung hingga 8 jam tanpa perpanjangan dari GET atau pemakaian ulang cookie. Dosen mengetik kode di UI. Kirim kode melalui POST akses, lalu kosongkan input. Source code dan konfigurasi publik frontend tidak memerlukan `ADMIN_CODE`, `DATABASE_URL`, atau `SUPABASE_STORAGE_KEY`. Ketiganya tetap di backend. Browser cukup mengetahui base URL API. Enrollment dan verifikasi bersifat publik, tanpa login mahasiswa atau kredensial Supabase.
 
 ## Halaman dan endpoint
+
+Urutan integrasi yang disarankan.
+
+1. Tetapkan origin dan base URL, lalu cek health. Hubungkan pemilih mahasiswa/sesi dan baca detail.
+2. Sambungkan recorder atau unggah file, cek kualitas, lalu integrasikan enrollment dan verifikasi. Simpan key dan Blob untuk retry.
+3. Uji cookie akses dosen sebelum menghubungkan pembuatan/penutupan sesi, rekap, koreksi, dan CSV.
+4. Hubungkan SSE setelah snapshot GET berfungsi. Gunakan `sync` dan event invalidasi untuk refetch, lalu jalankan checklist browser.
 
 | Halaman | Endpoint dan hasil |
 | --- | --- |
@@ -98,7 +124,15 @@ Bedakan tiga hasil pada verifikasi.
 
 ## Contoh sintetis
 
-Pemeriksaan satu file dengan `POST /audio/quality`, multipart `audio`. Respons 200 tetap memakai skema ini bila kualitas gagal.
+Pemeriksaan satu file via `POST /audio/quality`. `file` berasal dari input atau rekaman lokal dan memiliki nama file. Browser membuat boundary. Respons 200 tetap memakai bentuk yang sama bila kualitas gagal.
+
+```javascript
+async function checkQuality(file) {
+  const form = new FormData();
+  form.set("audio", file, file.name);
+  return fetch(apiBase + "/audio/quality", { method: "POST", body: form });
+}
+```
 
 ```json
 {"data":{"accepted":true,"duration_ms":3600,"issues":[]}}
@@ -185,7 +219,7 @@ Buat `Idempotency-Key` UUID per aksi enrollment, verifikasi, buat/tutup sesi, at
 
 ## OpenAPI dan status uji
 
-`/openapi.json` menyatakan field multipart untuk ketiga upload, header idempotensi untuk lima operasi tulis, serta media respons CSV dan SSE. OpenAPI masih parsial. Body JSON akses, pembuatan/penutupan sesi, dan koreksi dibaca dari `Request` sehingga skema body belum tersedia di Swagger. Parameter pencarian/paginasi/filter dibaca manual. Respons JSON umumnya belum memiliki skema envelope `data` atau `error` yang terperinci, dan sebagian 422 bawaan FastAPI di OpenAPI tidak menggambarkan galat runtime. Cookie admin juga belum muncul sebagai security scheme. Gunakan kontrak dan contoh handoff saat membuat klien.
+Gunakan [cakupan OpenAPI di kontrak](api-contract.md#cakupan-openapi) untuk membedakan metadata yang tersedia dari validator runtime. Swagger dapat memperlihatkan upload multipart, header idempotensi, CSV dan SSE. Body JSON admin, parameter query, respons galat dan autentikasi cookie masih memerlukan acuan kontrak.
 
 | Alur backend tersedia | Uji manual yang dilaporkan pengguna |
 | --- | --- |
