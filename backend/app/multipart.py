@@ -14,6 +14,20 @@ MAX_HEADER_BYTES = 8192
 MAX_TEXT_BYTES = 1024
 
 
+def multipart_request_body(audio_fields: tuple[str, ...], text_fields: dict | None = None) -> dict:
+    properties = {
+        **(text_fields or {}),
+        **{field: {"type": "string", "format": "binary"} for field in audio_fields},
+    }
+    return {
+        "required": True,
+        "content": {"multipart/form-data": {"schema": {
+            "type": "object", "required": sorted(properties),
+            "properties": properties, "additionalProperties": False,
+        }}},
+    }
+
+
 def invalid_multipart() -> APIError:
     return APIError(400, "INVALID_REQUEST", "Body multipart tidak valid.")
 

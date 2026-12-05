@@ -12,8 +12,8 @@ from .api import APIError, NO_STORE, validation_error
 from .audio import MAX_AUDIO_BYTES, prepare_audio
 from .audio_routes import MAX_BODY_BYTES
 from .model import ModelInferenceError, ModelUnavailable
-from .multipart import read_multipart
-from .operations import idempotency_key, parse_uuid
+from .multipart import multipart_request_body, read_multipart
+from .operations import IDEMPOTENCY_OPENAPI, idempotency_key, parse_uuid
 from .sessions import session_uuid
 from .verification_score import score_profiles
 from .verification_store import VerificationStore, verification_unavailable
@@ -34,7 +34,15 @@ def fingerprint(session_id: UUID, student_id: UUID, audio: bytearray) -> bytes:
     return digest.digest()
 
 
-@router.post("/{session_id}/verifications")
+@router.post(
+    "/{session_id}/verifications",
+    openapi_extra={
+        **IDEMPOTENCY_OPENAPI,
+        "requestBody": multipart_request_body(("audio",), {
+            "student_id": {"type": "string", "format": "uuid"},
+        }),
+    },
+)
 async def verify_attendance(request: Request, session_id: str) -> JSONResponse:
     sid = session_uuid(session_id)
     key = idempotency_key(request)

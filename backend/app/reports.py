@@ -11,7 +11,7 @@ from fastapi.responses import JSONResponse, Response
 from .admin import require_mutation_origin
 from .api import NO_STORE, pagination, read_json, utc_string, validation_error
 from .events import REPORT, notify
-from .operations import idempotency_key, parse_uuid, run_operation
+from .operations import IDEMPOTENCY_OPENAPI, idempotency_key, parse_uuid, run_operation
 from .reports_store import (
     ReportRow, correct_attendance, participant_history, participant_row, report_rows, report_snapshot, session_snapshot,
 )
@@ -73,7 +73,10 @@ def correction_fields(payload: object) -> tuple[str, str]:
     return status, reason
 
 
-@router.post("/{session_id}/report/{student_id}/corrections", status_code=201)
+@router.post(
+    "/{session_id}/report/{student_id}/corrections",
+    status_code=201, openapi_extra=IDEMPOTENCY_OPENAPI,
+)
 async def post_correction(request: Request, session_id: str, student_id: str, admin: AdminSession) -> JSONResponse:
     require_mutation_origin(request)
     sid, student = session_uuid(session_id), parse_student_id(student_id)
@@ -108,7 +111,13 @@ def encode_report_csv(rows: list[ReportRow]) -> bytes:
     return output.getvalue().encode("utf-8-sig")
 
 
-@router.get("/{session_id}/report.csv")
+@router.get(
+    "/{session_id}/report.csv", response_class=Response,
+    responses={200: {
+        "content": {"text/csv": {"schema": {"type": "string"}}},
+        "headers": {"Content-Disposition": {"schema": {"type": "string"}}},
+    }},
+)
 async def export_report(request: Request, session_id: str, _admin: AdminSession) -> Response:
     sid = session_uuid(session_id)
     async with report_snapshot(request) as db:

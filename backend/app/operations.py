@@ -14,6 +14,12 @@ from psycopg.types.json import Jsonb
 from .api import APIError
 
 ResponseData = tuple[int, dict[str, Any]]
+IDEMPOTENCY_OPENAPI = {
+    "parameters": [{
+        "name": "Idempotency-Key", "in": "header", "required": True,
+        "schema": {"type": "string", "format": "uuid"},
+    }],
+}
 
 
 @dataclass(frozen=True)
