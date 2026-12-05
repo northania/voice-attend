@@ -148,3 +148,18 @@ popd
 4. Heartbeat `sync` muncul sekitar setiap 30 detik. Tekan **Ctrl+C** untuk menghentikan pendengar, lalu jalankan ulang. Setelah `sync` baru, ulangi GET detail sesi atau baca rekap lewat endpoint admin. Gunakan hasil GET sebagai snapshot. Nama event dan payload minimum hanya memberi tahu kapan dan apa yang perlu dibaca ulang.
 
 SSE bersifat *best effort*, tanpa histori atau replay event. Setelah putus sambungan atau restart, `sync` dan refetch membantu memulihkan tampilan. Klien CMD ini harus dijalankan ulang secara manual. Jika responsnya HTTP 503, periksa bahwa backend siap dan DSN menggunakan sesi PostgreSQL yang stabil. Jika hasil mutasi tidak diketahui akibat timeout, periksa snapshot sesi atau riwayat koreksi sebelum memulai aksi baru.
+
+## Hasil uji manual yang dilaporkan pengguna
+
+Pengguna melaporkan hasil berikut dari Windows CMD dengan Supabase Session pooler.
+
+| Skenario | Hasil yang dilaporkan |
+| --- | --- |
+| Buka stream publik | HTTP 200, `text/event-stream`, `retry: 2000`, dan `sync` awal. |
+| Buat sesi demo dan tunggu jadwal | Pembuatan sesi menghasilkan HTTP 201. Stream publik menerima `sessions.changed` setelah pembuatan, saat jadwal mulai, dan saat jadwal selesai. GET detail setelah jadwal selesai mengembalikan status `closed`. |
+| Heartbeat | `sync` diterima berkala sekitar setiap 30 detik. |
+| Jalankan mode `admin-lock` | Buka panel dan stream masing-masing HTTP 200, lalu `sync` diterima. Penguncian menghasilkan HTTP 204, `admin.locked` diterima, dan stream berakhir. Pembersihan berikutnya juga menghasilkan HTTP 204. |
+| Koreksi demo dan replay permintaan | Koreksi dan replay masing-masing HTTP 201, dengan respons dan ID audit yang sama. Detail dan CSV sesuai. Output stream admin menampilkan satu `report.changed`. Stream publik tidak menerima `report.changed` selama pengamatan. |
+| Hentikan dan jalankan ulang klien CMD publik | HTTP 200, `retry: 2000`, dan `sync` baru. Snapshot sesi diambil ulang melalui GET dan statusnya tetap `closed`. |
+
+Koneksi ulang dilakukan dengan menjalankan ulang klien CMD. Uji manual belum mencakup reconnect otomatis EventSource di browser, frontend aktual, multi-worker, restart backend, atau pemulihan setelah koneksi PostgreSQL terputus. Pengamatan ini tidak mengukur akurasi model.
