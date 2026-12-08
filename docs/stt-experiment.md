@@ -2,17 +2,18 @@
 
 CLI ini menguji apakah transkripsi Bahasa Indonesia dapat menangkap enam digit secara utuh. Tidak ada perubahan pada endpoint, keputusan absensi, UI, atau penyimpanan. UI pada baseline masih meminta enam angka bebas dan mengirim `student_id` serta `audio`. API memakai hasil dekode mono 16 kHz yang sama untuk jalur ECAPA. Eksperimen memakai fungsi dekode itu melalui `app.audio.decode_pcm` dan tidak memanggil modul AI kelompok atau service ECAPA.
 
-Baseline eksperimen adalah `origin/main` pada commit `7fa9eb0c9ef5217b9dfecfb2082ad24525bc0709`. Model yang dipilih adalah Whisper **small multilingual** dari paket `openai-whisper==20250625`. Metadata rilis ini mencantumkan Python 3.12 dan mendeklarasikan Torch tanpa mematok build. README upstream menyebut cakupan pengujian Python yang lebih lama. Resolver STT dibatasi oleh NumPy backend dan `numba==0.61.2`. [Metadata rilis dan dependensi](https://github.com/openai/whisper/blob/v20250625/pyproject.toml) · [Setup dan model resmi](https://github.com/openai/whisper/tree/v20250625)
+Baseline eksperimen adalah `origin/main` pada commit `7fa9eb0c9ef5217b9dfecfb2082ad24525bc0709`. Baseline STT adalah Whisper **small multilingual**. Kandidat tunggal adalah **medium multilingual** dari rilis yang sama. Keduanya memakai paket `openai-whisper==20250625`. Metadata rilis ini mencantumkan Python 3.12 dan mendeklarasikan Torch tanpa mematok build. README upstream menyebut cakupan pengujian Python yang lebih lama. Resolver STT dibatasi oleh NumPy backend dan `numba==0.61.2`. [Metadata rilis dan dependensi](https://github.com/openai/whisper/blob/v20250625/pyproject.toml) · [Setup dan model resmi](https://github.com/openai/whisper/tree/v20250625)
 
 | Bagian | Nilai |
 | --- | --- |
-| Bobot | `small.pt` resmi, multilingual |
+| Bobot | `small.pt` dan `medium.pt` resmi, multilingual |
 | Revisi kode Whisper | `31243bad24cc746f07d4c8bfdd2d974872cb1803` (tag `v20250625`) |
-| SHA-256 | `9ecf779972d90ba49c06d968637d720dd632c55bbf19d441fb42bf17a411e794` |
-| Pipeline | `whisper-small-id-mono16k-six-digits-v2` |
+| SHA-256 `small` | `9ecf779972d90ba49c06d968637d720dd632c55bbf19d441fb42bf17a411e794` |
+| SHA-256 `medium` | `345ae4da62f9b3d59415adc60127b97c714f32e89e936602e85993674d08dcb1` |
+| Pipeline | `whisper-small-id-mono16k-six-digits-v2` atau `whisper-medium-id-mono16k-six-digits-v2` |
 | Inferensi | `language=id`, `task=transcribe`, temperatur 0, tanpa prompt, dengan FP32 pada CPU dan FP16 pada CUDA |
 
-SHA-256 berasal dari [registri model pada kode rilis resmi](https://github.com/openai/whisper/blob/v20250625/whisper/__init__.py). Bobot diunduh secara eksplisit dari host resmi `openaipublic.azureedge.net` dan diverifikasi sebelum masuk cache. CLI memverifikasi ulang checksum saat memuat cache. Inferensi memuat satu model per proses, berjalan sinkron di CLI di luar event loop backend, dan hanya membaca file lokal. Unduhan hanya mengambil bobot. Audio tidak dikirim ke API eksternal.
+SHA-256 berasal dari [registri model pada revisi resmi](https://github.com/openai/whisper/blob/31243bad24cc746f07d4c8bfdd2d974872cb1803/whisper/__init__.py). Bobot diunduh secara eksplisit dari host resmi `openaipublic.azureedge.net` dan diverifikasi sebelum masuk cache. CLI memverifikasi ulang checksum saat memuat cache. Inferensi memuat satu model per proses, berjalan sinkron di CLI di luar event loop backend, dan hanya membaca file lokal. Unduhan hanya mengambil bobot. Audio tidak dikirim ke API eksternal.
 
 ## Windows CMD
 
@@ -34,12 +35,12 @@ File constraint mengunci versi yang sudah terpasang, termasuk suffix build CUDA.
 .venv\Scripts\python.exe -c "import torch, torchaudio; print(torch.__version__, torchaudio.__version__, torch.cuda.is_available())"
 ```
 
-Bandingkan versi sebelum dan sesudah pemasangan. Untuk menjalankan eksperimen, siapkan ruang sekitar 500 MB untuk bobot. Gunakan cache khusus STT, terpisah dari cache ECAPA. Subperintah `download` memakai verifikasi TLS bawaan dan tidak memerlukan audio. Jika host tidak dapat diakses, bobot resmi yang sama bisa disalin ke cache dari perangkat yang dapat mengunduhnya. Tetap gunakan nama `small.pt` dan biarkan CLI memeriksa checksum.
+Bandingkan versi sebelum dan sesudah pemasangan. Siapkan ruang sekitar 500 MB untuk bobot `small` dan sekitar 1,5 GB untuk `medium`, ditambah ruang sementara saat download. Cache kedua model terpisah dari cache ECAPA. Tanpa `--cache-dir`, CLI memakai subdirektori `whisper-small` atau `whisper-medium` di cache VoiceAttend. Subperintah `download` memakai verifikasi TLS bawaan dan tidak memerlukan audio. Jika host tidak dapat diakses, bobot resmi yang sama bisa disalin ke cache dari perangkat yang dapat mengunduhnya. Pertahankan nama file resmi model yang dipilih dan biarkan CLI memeriksa checksum.
 
 ```bat
 pushd backend
-..\.venv\Scripts\python.exe -m app.spoken_challenge --cache-dir "%LOCALAPPDATA%\VoiceAttend\whisper-small" download
-..\.venv\Scripts\python.exe -m app.spoken_challenge --cache-dir "%LOCALAPPDATA%\VoiceAttend\whisper-small" --device cuda:0 transcribe "C:\uji-stt\klip-01.wav"
+..\.venv\Scripts\python.exe -m app.spoken_challenge --model small --cache-dir "%LOCALAPPDATA%\VoiceAttend\whisper-small" download
+..\.venv\Scripts\python.exe -m app.spoken_challenge --model small --cache-dir "%LOCALAPPDATA%\VoiceAttend\whisper-small" --device cuda:0 transcribe "C:\uji-stt\klip-01.wav"
 popd
 ```
 
@@ -92,7 +93,7 @@ Dari root checkout di CMD, gunakan bobot yang sudah disiapkan dan perangkat yang
 ```bat
 cd /d C:\Users\Nathania\Downloads\aol-deeplearning-transfer
 pushd backend
-..\.venv\Scripts\python.exe -m app.spoken_challenge --cache-dir "%LOCALAPPDATA%\VoiceAttend\whisper-small" --device cuda:0 evaluate "C:\uji-stt\manifest.csv"
+..\.venv\Scripts\python.exe -m app.spoken_challenge --model small --cache-dir "%LOCALAPPDATA%\VoiceAttend\whisper-small" --device cuda:0 evaluate "C:\uji-stt\manifest.csv"
 popd
 ```
 
@@ -110,7 +111,7 @@ Tambahkan `--details-output` jika perlu memeriksa keluaran tiap kasus. Pilih fil
 ```bat
 cd /d C:\Users\Nathania\Downloads\aol-deeplearning-transfer
 pushd backend
-..\.venv\Scripts\python.exe -m app.spoken_challenge --cache-dir "%LOCALAPPDATA%\VoiceAttend\whisper-small" --device cuda:0 evaluate "C:\uji-stt\manifest.csv" --details-output "C:\uji-stt\details-run-01.json"
+..\.venv\Scripts\python.exe -m app.spoken_challenge --model small --cache-dir "%LOCALAPPDATA%\VoiceAttend\whisper-small" --device cuda:0 evaluate "C:\uji-stt\manifest.csv" --details-output "C:\uji-stt\details-run-01.json"
 popd
 ```
 
@@ -142,3 +143,33 @@ Dua rekaman `000111` tetap dihitung sebagai hasil gagal ekstraksi. Hasil tanpa k
 Pada evaluasi batch, **15 dari 18** rekaman kode cocok dan **3 gagal**. Ketiga rekaman tanpa angka tidak menghasilkan kode. Kedua kasus `derived` ditolak. Hitungan ini menggambarkan sampel pilot.
 
 Untuk kode `000111`, P01 dan P03 terbaca benar saat klip diuji terpisah, sedangkan klip P02 ditranskripsikan sebagai `999111`. Hasil uji terpisah ini tidak menetapkan keluaran tiap kasus dalam batch. Gunakan file diagnostik dari run batch itu sendiri untuk menelusuri tiga kegagalan. Dua hasil regresi sebelumnya (`0000111` dan `00111`) tetap tercatat di atas.
+
+#### Rincian run baseline `small`
+
+Pengguna melaporkan run dengan 21 rekaman dari tiga pembicara. Dari 18 rekaman kode, 15 cocok utuh dan 3 gagal. Ketiga rekaman tanpa kode tidak menghasilkan kode. Dua kasus turunan ditolak. Tidak ada galat teknis.
+
+| Kasus | Diucapkan | Hasil yang dilaporkan |
+| --- | --- | --- |
+| P01 | `908207` | `908227` |
+| P02 | `000111` | `999111` |
+| P03 | `908207` | Transkrip `9108207`, ekstraksi `null` |
+
+Latency klip pada run terakhir memiliki p50 **527 ms** dan p95 **1.562,5 ms**. Pemuatan model **28.418,7 ms** dicatat terpisah. Hasil ini melengkapi pengamatan uji klip terpisah di atas. Sampel kecil ini belum cukup untuk memutuskan integrasi.
+
+## Pembanding `medium` di Windows CMD
+
+`medium` menguji model multilingual yang lebih besar dengan estimasi VRAM resmi sekitar **5 GB**, dibandingkan **2 GB** untuk `small`. Perkiraan tersebut memberi ruang nominal pada RTX 5050 8 GB untuk pengujian, tetapi kebutuhan gabungan dengan ECAPA, driver dan proses lain belum diukur. `medium` memakai sekitar **769 juta parameter** dibandingkan **244 juta** pada `small`. Angka upstream bukan pengukuran latency atau akurasi kode Indonesia di laptop ini. [Tabel model Whisper resmi](https://github.com/openai/whisper/blob/31243bad24cc746f07d4c8bfdd2d974872cb1803/README.md#available-models-and-languages)
+
+Gunakan venv CUDA dan perangkat yang sama. Selesaikan proses `small` sebelum menjalankan `medium`. Jalankan keduanya dalam kondisi perangkat yang setara, dengan urutan manifest, rekaman, dan kode ekspektasi yang sama. Gunakan manifest baseline yang memuat 21 rekaman dan dua baris turunan yang sama. Uji kebutuhan memori bersama ECAPA secara terpisah sebelum mempertimbangkan integrasi. Jika CUDA kehabisan memori, catat kegagalan pada konfigurasi itu. Perbandingan CPU adalah run terpisah.
+
+Dari root checkout jalankan perintah berikut. Unduhan `medium` eksplisit. Nama file laporan baru memisahkan hasil pengulangan baseline dan kandidat dari laporan sebelumnya; pilih nama lain bila file itu sudah ada.
+
+```bat
+pushd backend
+..\.venv\Scripts\python.exe -m app.spoken_challenge --model medium --cache-dir "%LOCALAPPDATA%\VoiceAttend\whisper-medium" download
+..\.venv\Scripts\python.exe -m app.spoken_challenge --model small --cache-dir "%LOCALAPPDATA%\VoiceAttend\whisper-small" --device cuda:0 evaluate "C:\uji-stt\manifest.csv" --details-output "C:\uji-stt\details-small-compare-01.json"
+..\.venv\Scripts\python.exe -m app.spoken_challenge --model medium --cache-dir "%LOCALAPPDATA%\VoiceAttend\whisper-medium" --device cuda:0 evaluate "C:\uji-stt\manifest.csv" --details-output "C:\uji-stt\details-medium-compare-01.json"
+popd
+```
+
+Bandingkan kecocokan enam digit utuh, penolakan klip tanpa kode dan kasus turunan, galat teknis, serta p50/p95 klip dan waktu muat model. Simpan agregat terminal untuk kedua run. Konfigurasi decoding, normalisasi, dan pencocokan sama. Kode challenge tetap hanya dipakai setelah transkripsi.

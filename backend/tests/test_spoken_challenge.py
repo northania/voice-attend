@@ -3,6 +3,7 @@ import io
 import json
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import MagicMock, Mock, patch
 
@@ -50,27 +51,29 @@ class ExperimentTests(unittest.TestCase):
             weights = Path(root) / "small.pt"
             valid = b"weights"
             sha = hashlib.sha256(valid).hexdigest()
-            with patch.object(stt, "WEIGHTS_SHA256", sha), patch.object(stt, "urlopen") as connect:
+            spec = replace(stt.MODELS["small"], sha256=sha)
+            with patch.object(stt, "urlopen") as connect:
                 with self.assertRaisesRegex(ValueError, "subperintah download"):
-                    stt.load_transcriber(weights, "cpu")
+                    stt.load_transcriber(weights, "cpu", spec)
                 connect.assert_not_called()
                 weights.write_bytes(b"existing")
                 connect.return_value = io.BytesIO(b"not the expected model")
                 with self.assertRaisesRegex(ValueError, "SHA-256"):
-                    stt.download_weights(weights)
+                    stt.download_weights(weights, spec)
                 self.assertEqual(weights.read_bytes(), b"existing")
                 self.assertEqual(list(Path(root).iterdir()), [weights])
 
                 connect.return_value = io.BytesIO(valid)
-                stt.download_weights(weights)
+                stt.download_weights(weights, spec)
                 self.assertEqual(weights.read_bytes(), valid)
-                stt.download_weights(weights)
+                stt.download_weights(weights, spec)
                 self.assertEqual(connect.call_count, 2)
 
     def test_verified_local_model_loads_once_without_answer_prompt(self):
         with tempfile.TemporaryDirectory() as root:
-            weights = Path(root) / "small.pt"
+            weights = Path(root) / "medium.pt"
             weights.write_bytes(b"test")
+            spec = replace(stt.MODELS["medium"], sha256=stt.checksum(weights))
             torch = Mock()
             torch.inference_mode.return_value = MagicMock()
             whisper = Mock()
@@ -95,11 +98,10 @@ class ExperimentTests(unittest.TestCase):
 
             model.transcribe.side_effect = check_whisper_input
             with (
-                patch.object(stt, "WEIGHTS_SHA256", stt.checksum(weights)),
                 patch.object(stt, "version", return_value=stt.WHISPER_VERSION),
                 patch.dict("sys.modules", {"torch": torch, "whisper": whisper}),
             ):
-                transcribe = stt.load_transcriber(weights, "cpu")
+                transcribe = stt.load_transcriber(weights, "cpu", spec)
                 self.assertFalse(read_only.flags.writeable)
                 self.assertFalse(strided.flags.c_contiguous)
                 self.assertEqual(transcribe(read_only), "012345")
@@ -219,11 +221,19 @@ class ExperimentTests(unittest.TestCase):
             transcribe = Mock(return_value="Kode: 012.345")
             stdout = io.StringIO()
             with (
-                patch.object(stt, "load_transcriber", return_value=transcribe),
+                patch.object(stt, "load_transcriber", return_value=transcribe) as load,
                 patch.object(stt, "decode_pcm", return_value=samples),
                 patch.object(stt.sys, "stdout", stdout),
             ):
-                self.assertEqual(stt.main(["evaluate", str(manifest), "--details-output", str(path)]), 1)
+                self.assertEqual(stt.main([
+                    "--model", "medium", "--cache-dir", str(folder),
+                    "evaluate", str(manifest), "--details-output", str(path),
+                ]), 1)
+                self.assertEqual(stt.main([
+                    "--model", "medium", "--cache-dir", str(folder),
+                    "evaluate", str(manifest), "--details-output", str(path),
+                ]), 1)
+            load.assert_called_once_with(folder / "medium.pt", "cpu", stt.MODELS["medium"])
             transcribe.assert_called_once_with(samples)
             rows = json.loads(path.read_text(encoding="utf-8"))
             self.assertEqual([row["case"] for row in rows], [1, 2, 3, 4])
@@ -243,6 +253,7 @@ class ExperimentTests(unittest.TestCase):
             self.assertNotIn("012345", output)
             self.assertNotIn("Kode: 012.345", output)
             self.assertEqual(json.loads(output)["errors"], 1)
+            self.assertEqual(json.loads(output)["model"], "medium")
 
     def test_details_rejects_checkout_path_and_existing_file_without_overwriting(self):
         with tempfile.TemporaryDirectory() as root:
@@ -258,3 +269,37 @@ class ExperimentTests(unittest.TestCase):
             inside = Path(stt.__file__).resolve().parents[2] / "never-created.json"
             with self.assertRaisesRegex(ValueError, "di luar checkout"):
                 stt.details_path(inside)
+
+
+    def test_cli_selects_pinned_model_and_separate_default_cache(self):
+        with tempfile.TemporaryDirectory() as root:
+            folder = Path(root)
+            with (
+                patch.object(stt, "DEFAULT_CACHE", folder),
+                patch.object(stt, "download_weights") as download,
+                patch.object(stt.sys, "stdout", new_callable=io.StringIO) as stdout,
+            ):
+                reports = []
+                for args in (["download"], ["--model", "medium", "download"]):
+                    self.assertEqual(stt.main(args), 0)
+                    reports.append(json.loads(stdout.getvalue()))
+                    stdout.seek(0)
+                    stdout.truncate()
+            for index, name in enumerate(("small", "medium")):
+                spec = stt.MODELS[name]
+                self.assertEqual(download.call_args_list[index].args, (folder / f"whisper-{name}" / spec.filename, spec))
+                self.assertEqual(reports[index]["model"], name)
+                self.assertEqual(reports[index]["weights_sha256"], spec.sha256)
+                self.assertEqual(reports[index]["pipeline"], f"whisper-{name}-id-mono16k-six-digits-v2")
+
+    def test_medium_rejects_small_checkpoint_without_fetching(self):
+        with tempfile.TemporaryDirectory() as root:
+            weights = Path(root) / "medium.pt"
+            weights.write_bytes(b"fixture representing small")
+            small = replace(stt.MODELS["small"], sha256=stt.checksum(weights))
+            medium = stt.MODELS["medium"]
+            self.assertNotEqual(small.sha256, medium.sha256)
+            with patch.object(stt, "urlopen") as connect:
+                with self.assertRaisesRegex(ValueError, "SHA-256"):
+                    stt.load_transcriber(weights, "cpu", medium)
+                connect.assert_not_called()

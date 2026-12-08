@@ -24,10 +24,8 @@ from .api import APIError
 from .audio import MAX_AUDIO_BYTES, Samples, decode_pcm
 
 WHISPER_VERSION = "20250625"
-WEIGHTS_SHA256 = "9ecf779972d90ba49c06d968637d720dd632c55bbf19d441fb42bf17a411e794"
-WEIGHTS_URL = f"https://openaipublic.azureedge.net/main/whisper/models/{WEIGHTS_SHA256}/small.pt"
-DEFAULT_CACHE = Path.home() / ".cache" / "voiceattend" / "whisper-small"
-PIPELINE = "whisper-small-id-mono16k-six-digits-v2"
+WHISPER_REVISION = "31243bad24cc746f07d4c8bfdd2d974872cb1803"
+DEFAULT_CACHE = Path.home() / ".cache" / "voiceattend"
 CHUNK_SIZE = 1024 * 1024
 DIGIT_WORDS = dict(zip("nol satu dua tiga empat lima enam tujuh delapan sembilan".split(), "0123456789"))
 DIGIT_WORDS["kosong"] = "0"
@@ -37,6 +35,29 @@ CODE = re.compile(r"[0-9]{6}")
 DIGITS = re.compile(r"[0-9]+")
 TOKENS = re.compile(r"[^\W_]+|[^\s]")
 Transcriber = Callable[[Samples], str]
+
+
+@dataclass(frozen=True)
+class ModelWeights:
+    name: str
+    sha256: str
+    max_download_mib: int
+
+    @property
+    def filename(self) -> str:
+        return f"{self.name}.pt"
+
+    @property
+    def url(self) -> str:
+        return f"https://openaipublic.azureedge.net/main/whisper/models/{self.sha256}/{self.filename}"
+
+
+MODELS = {
+    weights.name: weights for weights in (
+        ModelWeights("small", "9ecf779972d90ba49c06d968637d720dd632c55bbf19d441fb42bf17a411e794", 512),
+        ModelWeights("medium", "345ae4da62f9b3d59415adc60127b97c714f32e89e936602e85993674d08dcb1", 2048),
+    )
+}
 
 
 def extract_code(transcript: str) -> str | None:
@@ -73,14 +94,14 @@ def checksum(path: Path) -> str:
         return hashlib.file_digest(file, "sha256").hexdigest()
 
 
-def download_weights(path: Path) -> None:
+def download_weights(path: Path, spec: ModelWeights) -> None:
     """Fetch only the explicitly requested, pinned model into the STT cache."""
-    if path.is_file() and checksum(path) == WEIGHTS_SHA256:
+    if path.is_file() and checksum(path) == spec.sha256:
         return
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = None
     try:
-        with urlopen(WEIGHTS_URL, timeout=30) as response, NamedTemporaryFile(
+        with urlopen(spec.url, timeout=30) as response, NamedTemporaryFile(
             dir=path.parent, suffix=".part", delete=False,
         ) as file:
             temporary = Path(file.name)
@@ -88,11 +109,11 @@ def download_weights(path: Path) -> None:
             received = 0
             while chunk := response.read(CHUNK_SIZE):
                 received += len(chunk)
-                if received > 512 * CHUNK_SIZE:
+                if received > spec.max_download_mib * 1024 * 1024:
                     raise ValueError("Ukuran bobot melampaui batas unduhan.")
                 digest.update(chunk)
                 file.write(chunk)
-        if digest.hexdigest() != WEIGHTS_SHA256:
+        if digest.hexdigest() != spec.sha256:
             raise ValueError("SHA-256 bobot unduhan tidak cocok.")
         temporary.replace(path)
     finally:
@@ -100,10 +121,10 @@ def download_weights(path: Path) -> None:
             temporary.unlink(missing_ok=True)
 
 
-def load_transcriber(weights: Path, device: str) -> Transcriber:
+def load_transcriber(weights: Path, device: str, spec: ModelWeights) -> Transcriber:
     if not weights.is_file():
         raise ValueError("Bobot belum tersedia. Jalankan subperintah download.")
-    if checksum(weights) != WEIGHTS_SHA256:
+    if checksum(weights) != spec.sha256:
         raise ValueError("SHA-256 bobot lokal tidak cocok. Jalankan subperintah download.")
     if version("openai-whisper") != WHISPER_VERSION:
         raise ValueError("Pasang versi Whisper dari requirements-stt.txt.")
@@ -335,10 +356,11 @@ def write_details(output: Path, details: list[dict]) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--cache-dir", type=Path, default=DEFAULT_CACHE)
+    parser.add_argument("--model", choices=MODELS, default="small", help="Model Whisper multilingual (default: small).")
+    parser.add_argument("--cache-dir", type=Path, help="Direktori bobot model terpilih.")
     parser.add_argument("--device", default="cpu", help="cpu, cuda, atau cuda:N (default: cpu)")
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("download", help="Unduh bobot small yang dipatok, lalu verifikasi SHA-256.")
+    commands.add_parser("download", help="Unduh bobot model terpilih, lalu verifikasi SHA-256.")
     single = commands.add_parser("transcribe", help="Transkripsi satu file lokal.")
     single.add_argument("audio", type=Path)
     batch = commands.add_parser("evaluate", help="Evaluasi klip berlabel dari manifest lokal.")
@@ -348,18 +370,21 @@ def main(argv: list[str] | None = None) -> int:
     if not re.fullmatch(r"cpu|cuda(?::[0-9]+)?", args.device):
         parser.error("--device harus cpu, cuda, atau cuda:N.")
 
-    weights = args.cache_dir.expanduser() / "small.pt"
-    report = {"pipeline": PIPELINE, "whisper_release": WHISPER_VERSION,
-              "model": "small", "weights_sha256": WEIGHTS_SHA256}
+    spec = MODELS[args.model]
+    cache = args.cache_dir or DEFAULT_CACHE / f"whisper-{spec.name}"
+    weights = cache.expanduser() / spec.filename
+    report = {"pipeline": f"whisper-{spec.name}-id-mono16k-six-digits-v2",
+              "whisper_release": WHISPER_VERSION, "whisper_revision": WHISPER_REVISION,
+              "model": spec.name, "weights_sha256": spec.sha256}
     try:
         if args.command == "download":
-            download_weights(weights)
+            download_weights(weights, spec)
             report["download"] = "verified"
         else:
             examples = read_manifest(args.manifest) if args.command == "evaluate" else None
             output = details_path(args.details_output) if args.command == "evaluate" and args.details_output else None
             started = perf_counter()
-            transcribe = load_transcriber(weights, args.device)
+            transcribe = load_transcriber(weights, args.device, spec)
             report.update(device=args.device, model_load_ms=round((perf_counter() - started) * 1000, 1))
             if examples is None:
                 result = run_clip(args.audio, transcribe)
