@@ -6,6 +6,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, Mock, patch
 
+import numpy as np
+
 from app import spoken_challenge as stt
 
 
@@ -73,22 +75,39 @@ class ExperimentTests(unittest.TestCase):
             torch.inference_mode.return_value = MagicMock()
             whisper = Mock()
             model = whisper.load_model.return_value.eval.return_value
-            model.transcribe.return_value = {"text": " 012345 "}
+            read_only = np.frombuffer(np.array([0.0, 0.25, -0.5], dtype=np.float32).tobytes(), dtype=np.float32)
+            strided = np.arange(6, dtype=np.float64)[::2]
+            sources = iter((read_only, strided))
+
+            def check_whisper_input(data, **options):
+                source = next(sources)
+                self.assertEqual(data.dtype, np.float32)
+                self.assertTrue(data.flags.c_contiguous)
+                self.assertTrue(data.flags.writeable)
+                self.assertFalse(np.shares_memory(source, data))
+                np.testing.assert_array_equal(data, source)
+                self.assertEqual(options, {
+                    "language": "id", "task": "transcribe", "temperature": 0.0, "fp16": False,
+                    "condition_on_previous_text": False, "verbose": None,
+                })
+                data[0] = -1
+                return {"text": " 012345 "}
+
+            model.transcribe.side_effect = check_whisper_input
             with (
                 patch.object(stt, "WEIGHTS_SHA256", stt.checksum(weights)),
                 patch.object(stt, "version", return_value=stt.WHISPER_VERSION),
                 patch.dict("sys.modules", {"torch": torch, "whisper": whisper}),
             ):
                 transcribe = stt.load_transcriber(weights, "cpu")
-                samples = object()
-                self.assertEqual(transcribe(samples), "012345")
-                self.assertEqual(transcribe(samples), "012345")
+                self.assertFalse(read_only.flags.writeable)
+                self.assertFalse(strided.flags.c_contiguous)
+                self.assertEqual(transcribe(read_only), "012345")
+                self.assertEqual(transcribe(strided), "012345")
             whisper.load_model.assert_called_once_with(str(weights), device="cpu")
             self.assertEqual(model.transcribe.call_count, 2)
-            model.transcribe.assert_called_with(
-                samples, language="id", task="transcribe", temperature=0.0,
-                fp16=False, condition_on_previous_text=False, verbose=None,
-            )
+            np.testing.assert_array_equal(read_only, [0.0, 0.25, -0.5])
+            np.testing.assert_array_equal(strided, [0, 2, 4])
 
     def test_manifest_keeps_codes_and_evaluation_does_not_send_them_to_asr(self):
         with tempfile.TemporaryDirectory() as root:
@@ -111,10 +130,12 @@ class ExperimentTests(unittest.TestCase):
             with patch.object(stt, "decode_pcm", return_value=samples):
                 report = stt.evaluate(examples, transcribe)
             self.assertEqual([call.args for call in transcribe.call_args_list], [(samples,)] * 3)
-            self.assertEqual(report["processed"], 3)
-            self.assertEqual(report["exact_matches"], 2)
-            self.assertEqual(report["exact_code_rate"], 0.5)
-            self.assertEqual((report["true_accepts"], report["true_rejects"], report["false_accepts"]), (1, 1, 1))
+            self.assertEqual(report["recordings_processed"], 3)
+            self.assertEqual(report["extraction"]["original"]["exact_matches"], 2)
+            self.assertEqual(report["extraction"]["original"]["exact_code_rate"], 0.5)
+            self.assertEqual(report["challenge"]["original"], {
+                "true_accepts": 1, "true_rejects": 1, "false_accepts": 1, "false_rejects": 0,
+            })
             self.assertEqual(report["errors"], 1)
             self.assertEqual(report["error_cases"], [{"case": 4, "error": "FileNotFoundError"}])
             self.assertNotIn("012345", json.dumps(report))
@@ -127,3 +148,54 @@ class ExperimentTests(unittest.TestCase):
                 manifest.write_text("audio_path,spoken_code,expected_code\n" + row + "\n", encoding="utf-8")
                 with self.assertRaises(ValueError):
                     stt.read_manifest(manifest)
+
+    def test_no_code_and_derived_cases_are_separate_from_extraction(self):
+        with tempfile.TemporaryDirectory() as root:
+            folder = Path(root)
+            for name in ("match", "speech", "hallucinated", "old"):
+                (folder / f"{name}.wav").write_bytes(b"fixture")
+            manifest = folder / "cases.csv"
+            manifest.write_text(
+                "audio_path,spoken_code,expected_code,case_type\n"
+                "match.wav,012345,012346,derived\n"
+                "match.wav,012345,012345,original\n"
+                "speech.wav,,908207,original\n"
+                "hallucinated.wav,,908207,original\n"
+                "old.wav,000111,000111,regression\n"
+                "missing.wav,583062,583063,derived\n"
+                "missing.wav,583062,583062,original\n",
+                encoding="utf-8",
+            )
+            examples = stt.read_manifest(manifest)
+            self.assertIsNone(examples[2].spoken_code)
+            with patch.object(stt, "decode_pcm", return_value=object()):
+                transcribe = Mock(side_effect=["012345", "Saya hadir", "908207", "00111"])
+                report = stt.evaluate(examples, transcribe)
+            self.assertEqual(transcribe.call_count, 4)
+            self.assertEqual(report["extraction"]["original"], {
+                "digit_recordings": 2, "exact_matches": 1, "exact_code_rate": 0.5,
+                "no_code_recordings": 2, "no_code_rejected": 1, "no_code_extracted": 1,
+            })
+            self.assertEqual(report["extraction"]["regression"]["exact_matches"], 0)
+            self.assertEqual(report["challenge"]["original"]["false_accepts"], 1)
+            self.assertEqual(report["challenge"]["original"]["true_rejects"], 1)
+            self.assertEqual(report["challenge"]["derived"]["true_rejects"], 1)
+            self.assertEqual(report["challenge"]["regression"]["false_rejects"], 1)
+            self.assertEqual(report["derived_skipped"], 1)
+            self.assertEqual(report["errors"], 1)
+            self.assertIsNotNone(report["latency"]["original"]["asr"]["p95_ms"])
+
+    def test_derived_requires_original_ground_truth_and_one_digit_difference(self):
+        with tempfile.TemporaryDirectory() as root:
+            manifest = Path(root) / "cases.csv"
+            for invalid in ("clip.wav,012354,012345", "clip.wav,012345,012345",
+                            "clip.wav,012345,999999", "other.wav,012345,012346", "clip.wav,,012346"):
+                with self.subTest(invalid=invalid):
+                    manifest.write_text(
+                        "audio_path,spoken_code,expected_code,case_type\n"
+                        "clip.wav,012345,012345,original\n"
+                        + invalid + ",derived\n",
+                        encoding="utf-8",
+                    )
+                    with self.assertRaisesRegex(ValueError, "Kasus turunan"):
+                        stt.read_manifest(manifest)

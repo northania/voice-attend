@@ -17,6 +17,8 @@ from unicodedata import category
 from urllib.error import HTTPError
 from urllib.request import urlopen
 
+import numpy as np
+
 from .api import APIError
 from .audio import MAX_AUDIO_BYTES, Samples, decode_pcm
 
@@ -24,7 +26,7 @@ WHISPER_VERSION = "20250625"
 WEIGHTS_SHA256 = "9ecf779972d90ba49c06d968637d720dd632c55bbf19d441fb42bf17a411e794"
 WEIGHTS_URL = f"https://openaipublic.azureedge.net/main/whisper/models/{WEIGHTS_SHA256}/small.pt"
 DEFAULT_CACHE = Path.home() / ".cache" / "voiceattend" / "whisper-small"
-PIPELINE = "whisper-small-id-mono16k-six-digits-v1"
+PIPELINE = "whisper-small-id-mono16k-six-digits-v2"
 CHUNK_SIZE = 1024 * 1024
 DIGIT_WORDS = dict(zip("nol satu dua tiga empat lima enam tujuh delapan sembilan".split(), "0123456789"))
 DIGIT_WORDS["kosong"] = "0"
@@ -115,9 +117,10 @@ def load_transcriber(weights: Path, device: str) -> Transcriber:
     model = whisper.load_model(str(weights), device=device).eval()
 
     def transcribe(samples: Samples) -> str:
+        writable_samples = np.array(samples, dtype=np.float32, order="C", copy=True)
         with torch.inference_mode():
             result = model.transcribe(
-                samples, language="id", task="transcribe", temperature=0.0,
+                writable_samples, language="id", task="transcribe", temperature=0.0,
                 fp16=cuda, condition_on_previous_text=False, verbose=None,
             )
             if cuda:
@@ -153,26 +156,49 @@ def run_clip(path: Path, transcribe: Transcriber) -> ClipResult:
 @dataclass(frozen=True)
 class Example:
     audio_path: Path
-    spoken_code: str
+    spoken_code: str | None
     expected_code: str
+    case_type: str = "original"
 
 
 def read_manifest(path: Path) -> list[Example]:
     examples = []
+    fields = ["audio_path", "spoken_code", "expected_code"]
     with path.open(encoding="utf-8-sig", newline="") as file:
         rows = csv.DictReader(file)
-        if rows.fieldnames != ["audio_path", "spoken_code", "expected_code"]:
-            raise ValueError("Header manifest harus audio_path,spoken_code,expected_code.")
+        if rows.fieldnames not in (fields, fields + ["case_type"]):
+            raise ValueError("Header manifest harus audio_path,spoken_code,expected_code[,case_type].")
         for row in rows:
-            audio, spoken, expected = (row[field] for field in rows.fieldnames)
-            if None in row or not audio or spoken is None or expected is None:
+            if None in row or None in row.values() or not row["audio_path"]:
                 raise ValueError(f"Baris manifest {rows.line_num} tidak lengkap atau memiliki kolom tambahan.")
+            case_type = row.get("case_type", "original")
+            if case_type not in {"original", "derived", "regression"}:
+                raise ValueError(f"Jenis kasus pada baris manifest {rows.line_num} tidak valid.")
             try:
-                examples.append(Example(path.parent / audio, require_code(spoken), require_code(expected)))
+                spoken = require_code(row["spoken_code"]) if row["spoken_code"] else None
+                expected = require_code(row["expected_code"])
             except ValueError:
                 raise ValueError(f"Kode pada baris manifest {rows.line_num} harus enam digit ASCII.") from None
-    if not examples:
-        raise ValueError("Manifest tidak berisi klip.")
+            examples.append(Example((path.parent / row["audio_path"]).resolve(), spoken, expected, case_type))
+
+    originals = {}
+    for index, example in enumerate(examples, start=1):
+        if example.case_type == "derived":
+            continue
+        if example.audio_path in originals:
+            raise ValueError(f"Rekaman pada kasus {index} sudah tercatat sebagai rekaman utama atau regresi.")
+        originals[example.audio_path] = example
+    if not originals:
+        raise ValueError("Manifest harus berisi rekaman original atau regression.")
+    for index, example in enumerate(examples, start=1):
+        if example.case_type != "derived":
+            continue
+        original = originals.get(example.audio_path)
+        spoken = example.spoken_code
+        if (original is None or original.case_type != "original" or spoken is None
+                or original.spoken_code != spoken
+                or sum(a != b for a, b in zip(spoken, example.expected_code, strict=True)) != 1):
+            raise ValueError(f"Kasus turunan {index} perlu rekaman original berlabel sama dan challenge beda satu digit.")
     return examples
 
 
@@ -186,33 +212,70 @@ def latency_summary(values: list[float]) -> dict:
     }
 
 
+def record_challenge(totals: dict, example: Example, code: str | None) -> None:
+    accepted = matches_code(code, example.expected_code)
+    positive = example.spoken_code == example.expected_code
+    if positive:
+        totals["true_accepts" if accepted else "false_rejects"] += 1
+    else:
+        totals["false_accepts" if accepted else "true_rejects"] += 1
+
+
 def evaluate(examples: list[Example], transcribe: Transcriber) -> dict:
-    totals = dict(exact_matches=0, true_accepts=0, false_accepts=0, true_rejects=0,
-                  false_rejects=0, errors=0)
-    timings = {"decode": [], "asr": [], "clip": []}
+    extraction = {
+        kind: dict(digit_recordings=0, exact_matches=0, no_code_recordings=0,
+                   no_code_rejected=0, no_code_extracted=0)
+        for kind in ("original", "regression")
+    }
+    challenge = {
+        kind: dict(true_accepts=0, false_rejects=0, true_rejects=0, false_accepts=0)
+        for kind in ("original", "derived", "regression")
+    }
+    timings = {kind: {"decode": [], "asr": [], "clip": []} for kind in extraction}
+    codes: dict[Path, str | None] = {}
     error_rows = []
     for index, example in enumerate(examples, start=1):
+        if example.case_type == "derived":
+            continue
+        counts = extraction[example.case_type]
+        counts["no_code_recordings" if example.spoken_code is None else "digit_recordings"] += 1
         try:
             result = run_clip(example.audio_path, transcribe)
         except (APIError, OSError, RuntimeError, ValueError) as error:
-            totals["errors"] += 1
             error_rows.append({"case": index, "error": error.body["error_code"] if isinstance(error, APIError)
                                else type(error).__name__})
             continue
-        totals["exact_matches"] += matches_code(result.code, example.spoken_code)
-        positive = matches_code(example.spoken_code, example.expected_code)
-        accepted = matches_code(result.code, example.expected_code)
-        if positive:
-            totals["true_accepts" if accepted else "false_rejects"] += 1
+        codes[example.audio_path] = result.code
+        if example.spoken_code is None:
+            counts["no_code_rejected" if result.code is None else "no_code_extracted"] += 1
         else:
-            totals["false_accepts" if accepted else "true_rejects"] += 1
-        timings["decode"].append(result.decode_ms)
-        timings["asr"].append(result.asr_ms)
-        timings["clip"].append(result.clip_ms)
+            counts["exact_matches"] += result.code == example.spoken_code
+        record_challenge(challenge[example.case_type], example, result.code)
+        timings[example.case_type]["decode"].append(result.decode_ms)
+        timings[example.case_type]["asr"].append(result.asr_ms)
+        timings[example.case_type]["clip"].append(result.clip_ms)
+
+    derived_cases = derived_skipped = 0
+    for example in examples:
+        if example.case_type != "derived":
+            continue
+        derived_cases += 1
+        if example.audio_path in codes:
+            record_challenge(challenge["derived"], example, codes[example.audio_path])
+        else:
+            derived_skipped += 1
+
+    for counts in extraction.values():
+        total = counts["digit_recordings"]
+        counts["exact_code_rate"] = counts["exact_matches"] / total if total else None
     return {
-        "total": len(examples), "processed": len(examples) - totals["errors"], **totals,
-        "exact_code_rate": totals["exact_matches"] / len(examples),
-        "latency": {name: latency_summary(values) for name, values in timings.items()},
+        "total": len(examples), "recordings_processed": len(codes), "errors": len(error_rows),
+        "extraction": extraction, "challenge": challenge,
+        "derived_cases": derived_cases, "derived_skipped": derived_skipped,
+        "latency": {
+            kind: {name: latency_summary(values) for name, values in measurements.items()}
+            for kind, measurements in timings.items()
+        },
         "error_cases": error_rows,
     }
 
