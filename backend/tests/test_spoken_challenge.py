@@ -199,3 +199,62 @@ class ExperimentTests(unittest.TestCase):
                     )
                     with self.assertRaisesRegex(ValueError, "Kasus turunan"):
                         stt.read_manifest(manifest)
+
+    def test_details_cli_reuses_original_transcript_and_keeps_stdout_aggregate_only(self):
+        with tempfile.TemporaryDirectory() as root:
+            folder = Path(root).resolve()
+            audio = folder / "sample.wav"
+            audio.write_bytes(b"fixture")
+            manifest = folder / "cases.csv"
+            manifest.write_text(
+                "audio_path,spoken_code,expected_code,case_type\n"
+                "sample.wav,012345,012346,derived\n"
+                "sample.wav,012345,012345,original\n"
+                "missing.wav,583062,583063,derived\n"
+                "missing.wav,583062,583062,original\n",
+                encoding="utf-8",
+            )
+            path = folder / "details.json"
+            samples = object()
+            transcribe = Mock(return_value="Kode: 012.345")
+            stdout = io.StringIO()
+            with (
+                patch.object(stt, "load_transcriber", return_value=transcribe),
+                patch.object(stt, "decode_pcm", return_value=samples),
+                patch.object(stt.sys, "stdout", stdout),
+            ):
+                self.assertEqual(stt.main(["evaluate", str(manifest), "--details-output", str(path)]), 1)
+            transcribe.assert_called_once_with(samples)
+            rows = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual([row["case"] for row in rows], [1, 2, 3, 4])
+            self.assertEqual(rows[0], {
+                "case": 1, "case_type": "derived", "spoken_code": "012345", "expected_code": "012346",
+                "transcript": "Kode: 012.345", "extracted_code": "012345", "extraction_match": True,
+                "challenge_decision": "rejected", "technical_error": None,
+            })
+            self.assertEqual(rows[1]["transcript"], rows[0]["transcript"])
+            self.assertEqual(rows[1]["extracted_code"], rows[0]["extracted_code"])
+            self.assertEqual(rows[1]["challenge_decision"], "accepted")
+            for row in rows[2:]:
+                self.assertEqual(row["technical_error"], "FileNotFoundError")
+                for key in ("transcript", "extracted_code", "challenge_decision", "extraction_match"):
+                    self.assertIsNone(row[key])
+            output = stdout.getvalue()
+            self.assertNotIn("012345", output)
+            self.assertNotIn("Kode: 012.345", output)
+            self.assertEqual(json.loads(output)["errors"], 1)
+
+    def test_details_rejects_checkout_path_and_existing_file_without_overwriting(self):
+        with tempfile.TemporaryDirectory() as root:
+            folder = Path(root)
+            existing = folder / "details.json"
+            existing.write_text("keep", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "sudah ada"):
+                stt.details_path(existing)
+            with self.assertRaisesRegex(ValueError, "sudah ada"):
+                stt.write_details(existing, [])
+            self.assertEqual(existing.read_text(encoding="utf-8"), "keep")
+
+            inside = Path(stt.__file__).resolve().parents[2] / "never-created.json"
+            with self.assertRaisesRegex(ValueError, "di luar checkout"):
+                stt.details_path(inside)

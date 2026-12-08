@@ -103,6 +103,21 @@ Kode challenge tidak diberikan ke model. Setelah transkripsi, normalisasi meneri
 - `errors` dan `error_cases` melaporkan galat teknis per rekaman. Nomor kasus dimulai dari 1 untuk baris data pertama. Galat teknis membuat CLI keluar dengan status 1. Evaluasi mencetak agregat tanpa path, kode, atau transkrip per klip.
 - Catat `model_load_ms` terpisah dari p50/p95 dekode, ASR, dan pemrosesan klip pada `latency.original` dan `latency.regression`. Pengukuran klip memasukkan inferensi pertama. Persentil memakai *nearest rank* pada klip yang berhasil diproses. Catat perangkat dan versi Torch. Tiga pembicara memberi hasil eksplorasi awal. WER tidak menggantikan kecocokan kode utuh.
 
+## Laporan diagnostik lokal
+
+Tambahkan `--details-output` jika perlu memeriksa keluaran tiap kasus. Pilih file JSON baru pada folder yang sudah ada di luar checkout. CLI menolak path di dalam checkout dan file yang sudah ada. Pilih nama baru untuk run berikutnya.
+
+```bat
+cd /d C:\Users\Nathania\Downloads\aol-deeplearning-transfer
+pushd backend
+..\.venv\Scripts\python.exe -m app.spoken_challenge --cache-dir "%LOCALAPPDATA%\VoiceAttend\whisper-small" --device cuda:0 evaluate "C:\uji-stt\manifest.csv" --details-output "C:\uji-stt\details-run-01.json"
+popd
+```
+
+JSON berisi satu objek per baris data manifest dalam urutan yang sama. Field-nya adalah `case` (dimulai dari 1), `case_type`, `spoken_code`, `expected_code`, `transcript`, `extracted_code`, `extraction_match`, `challenge_decision` (`accepted` atau `rejected`), dan `technical_error`. Jika pemrosesan gagal, transkrip, ekstraksi, kecocokan, dan keputusan bernilai `null`, dengan kode galat teknis yang sama pada kasus turunan terkait. Untuk ucapan tanpa kode yang berhasil diproses, `extraction_match: true` berarti tidak ada kode yang diekstrak. Kasus turunan memakai hasil STT audio asli dari run yang sama. Laporan tidak menjalankan inferensi tambahan.
+
+Terminal evaluasi tetap menampilkan agregat. File rinci memuat kode dan transkrip, jadi simpan di perangkat lokal di luar Git dan perlakukan seperti manifest pribadi.
+
 ## Hasil manual yang dilaporkan pengguna
 
 Lingkungan yang dilaporkan adalah Windows dengan RTX 5050 dan CUDA. Whisper small berhasil dimuat dengan checksum bobot resmi yang cocok. Berikut hasil untuk satu pembicara.
@@ -121,3 +136,9 @@ Pemuatan model yang dilaporkan sekitar **7–9 detik per proses**. Pemrosesan pe
 Pengguna juga melaporkan warning NumPy bahwa array yang diberikan ke Whisper tidak writable. Adapter STT sekarang membuat salinan float32 yang writable dan C-contiguous. Tes dengan input read-only sudah memeriksa buffer yang diterima Whisper melalui mock. Ulangi uji dengan bobot nyata di laptop untuk memeriksa apakah warning hilang. Lihat [desain spoken challenge](spoken-challenge-design.md#readiness-runtime-dan-salinan-audio).
 
 Dua rekaman `000111` tetap dihitung sebagai hasil gagal ekstraksi. Hasil tanpa kode menguji penolakan. Sampel ini belum cukup untuk mengestimasi akurasi, mengukur kelayakan umum, atau menentukan kebijakan digit berulang.
+
+### Evaluasi batch dan uji terpisah yang dilaporkan pengguna
+
+Pada evaluasi batch, **15 dari 18** rekaman kode cocok dan **3 gagal**. Ketiga rekaman tanpa angka tidak menghasilkan kode. Kedua kasus `derived` ditolak. Hitungan ini menggambarkan sampel pilot.
+
+Untuk kode `000111`, P01 dan P03 terbaca benar saat klip diuji terpisah, sedangkan klip P02 ditranskripsikan sebagai `999111`. Hasil uji terpisah ini tidak menetapkan keluaran tiap kasus dalam batch. Gunakan file diagnostik dari run batch itu sendiri untuk menelusuri tiga kegagalan. Dua hasil regresi sebelumnya (`0000111` dan `00111`) tetap tercatat di atas.

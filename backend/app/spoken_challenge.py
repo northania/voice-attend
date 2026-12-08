@@ -5,6 +5,7 @@ import csv
 import hashlib
 import json
 import math
+import os
 import re
 import sys
 from collections.abc import Callable
@@ -212,16 +213,17 @@ def latency_summary(values: list[float]) -> dict:
     }
 
 
-def record_challenge(totals: dict, example: Example, code: str | None) -> None:
+def record_challenge(totals: dict, example: Example, code: str | None) -> bool:
     accepted = matches_code(code, example.expected_code)
     positive = example.spoken_code == example.expected_code
     if positive:
         totals["true_accepts" if accepted else "false_rejects"] += 1
     else:
         totals["false_accepts" if accepted else "true_rejects"] += 1
+    return accepted
 
 
-def evaluate(examples: list[Example], transcribe: Transcriber) -> dict:
+def evaluate(examples: list[Example], transcribe: Transcriber, *, details: list[dict] | None = None) -> dict:
     extraction = {
         kind: dict(digit_recordings=0, exact_matches=0, no_code_recordings=0,
                    no_code_rejected=0, no_code_extracted=0)
@@ -233,6 +235,9 @@ def evaluate(examples: list[Example], transcribe: Transcriber) -> dict:
     }
     timings = {kind: {"decode": [], "asr": [], "clip": []} for kind in extraction}
     codes: dict[Path, str | None] = {}
+    transcripts: dict[Path, str] = {}
+    decisions: dict[int, bool] = {}
+    technical_errors: dict[Path, str] = {}
     error_rows = []
     for index, example in enumerate(examples, start=1):
         if example.case_type == "derived":
@@ -242,28 +247,52 @@ def evaluate(examples: list[Example], transcribe: Transcriber) -> dict:
         try:
             result = run_clip(example.audio_path, transcribe)
         except (APIError, OSError, RuntimeError, ValueError) as error:
-            error_rows.append({"case": index, "error": error.body["error_code"] if isinstance(error, APIError)
-                               else type(error).__name__})
+            error_code = error.body["error_code"] if isinstance(error, APIError) else type(error).__name__
+            error_rows.append({"case": index, "error": error_code})
+            if details is not None:
+                technical_errors[example.audio_path] = error_code
             continue
         codes[example.audio_path] = result.code
         if example.spoken_code is None:
             counts["no_code_rejected" if result.code is None else "no_code_extracted"] += 1
         else:
             counts["exact_matches"] += result.code == example.spoken_code
-        record_challenge(challenge[example.case_type], example, result.code)
+        accepted = record_challenge(challenge[example.case_type], example, result.code)
+        if details is not None:
+            transcripts[example.audio_path] = result.transcript
+            decisions[index] = accepted
         timings[example.case_type]["decode"].append(result.decode_ms)
         timings[example.case_type]["asr"].append(result.asr_ms)
         timings[example.case_type]["clip"].append(result.clip_ms)
 
     derived_cases = derived_skipped = 0
-    for example in examples:
+    for index, example in enumerate(examples, start=1):
         if example.case_type != "derived":
             continue
         derived_cases += 1
         if example.audio_path in codes:
-            record_challenge(challenge["derived"], example, codes[example.audio_path])
+            accepted = record_challenge(challenge["derived"], example, codes[example.audio_path])
+            if details is not None:
+                decisions[index] = accepted
         else:
             derived_skipped += 1
+
+    if details is not None:
+        for index, example in enumerate(examples, start=1):
+            path = example.audio_path
+            code = codes.get(path)
+            accepted = decisions.get(index)
+            details.append({
+                "case": index,
+                "case_type": example.case_type,
+                "spoken_code": example.spoken_code,
+                "expected_code": example.expected_code,
+                "transcript": transcripts.get(path),
+                "extracted_code": code,
+                "extraction_match": code == example.spoken_code if path in codes else None,
+                "challenge_decision": {True: "accepted", False: "rejected"}.get(accepted),
+                "technical_error": technical_errors.get(path),
+            })
 
     for counts in extraction.values():
         total = counts["digit_recordings"]
@@ -280,6 +309,30 @@ def evaluate(examples: list[Example], transcribe: Transcriber) -> dict:
     }
 
 
+def details_path(output: Path) -> Path:
+    output = output.expanduser()
+    if output.exists() or output.is_symlink():
+        raise ValueError("File laporan rinci sudah ada. Pilih nama file baru.")
+    output = output.resolve()
+    checkout = Path(__file__).resolve().parents[2]
+    if output.is_relative_to(checkout):
+        raise ValueError("Laporan rinci harus disimpan di luar checkout repository.")
+    if not output.parent.is_dir():
+        raise ValueError("Direktori laporan rinci belum ada.")
+    return output
+
+
+def write_details(output: Path, details: list[dict]) -> None:
+    # Exclusive creation also protects files created while inference was running.
+    try:
+        descriptor = os.open(output, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        raise ValueError("File laporan rinci sudah ada. Pilih nama file baru.") from None
+    with os.fdopen(descriptor, "w", encoding="utf-8") as file:
+        json.dump(details, file, ensure_ascii=False, indent=2)
+        file.write("\n")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cache-dir", type=Path, default=DEFAULT_CACHE)
@@ -290,6 +343,7 @@ def main(argv: list[str] | None = None) -> int:
     single.add_argument("audio", type=Path)
     batch = commands.add_parser("evaluate", help="Evaluasi klip berlabel dari manifest lokal.")
     batch.add_argument("manifest", type=Path)
+    batch.add_argument("--details-output", type=Path, help="File JSON baru di luar checkout repository.")
     args = parser.parse_args(argv)
     if not re.fullmatch(r"cpu|cuda(?::[0-9]+)?", args.device):
         parser.error("--device harus cpu, cuda, atau cuda:N.")
@@ -303,6 +357,7 @@ def main(argv: list[str] | None = None) -> int:
             report["download"] = "verified"
         else:
             examples = read_manifest(args.manifest) if args.command == "evaluate" else None
+            output = details_path(args.details_output) if args.command == "evaluate" and args.details_output else None
             started = perf_counter()
             transcribe = load_transcriber(weights, args.device)
             report.update(device=args.device, model_load_ms=round((perf_counter() - started) * 1000, 1))
@@ -312,7 +367,10 @@ def main(argv: list[str] | None = None) -> int:
                               decode_ms=round(result.decode_ms, 1), asr_ms=round(result.asr_ms, 1),
                               clip_ms=round(result.clip_ms, 1))
             else:
-                report.update(evaluate(examples, transcribe))
+                details = [] if output is not None else None
+                report.update(evaluate(examples, transcribe, details=details))
+                if output is not None and details is not None:
+                    write_details(output, details)
     except APIError as error:
         print(error.body["message"], file=sys.stderr)
         return 1
