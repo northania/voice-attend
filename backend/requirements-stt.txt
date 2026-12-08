@@ -1,0 +1,4 @@
+# Optional CLI experiment. Preserve existing packages with a local pip-list constraint file.
+-c requirements.txt
+openai-whisper==20250625
+numba==0.61.2
