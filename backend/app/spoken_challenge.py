@@ -58,6 +58,7 @@ MODELS = {
         ModelWeights("medium", "345ae4da62f9b3d59415adc60127b97c714f32e89e936602e85993674d08dcb1", 2048),
     )
 }
+DECODING_BEAMS = {"greedy": None, "beam5": 5}
 
 
 def extract_code(transcript: str) -> str | None:
@@ -121,7 +122,7 @@ def download_weights(path: Path, spec: ModelWeights) -> None:
             temporary.unlink(missing_ok=True)
 
 
-def load_transcriber(weights: Path, device: str, spec: ModelWeights) -> Transcriber:
+def load_transcriber(weights: Path, device: str, spec: ModelWeights, *, beam_size: int | None = None) -> Transcriber:
     if not weights.is_file():
         raise ValueError("Bobot belum tersedia. Jalankan subperintah download.")
     if checksum(weights) != spec.sha256:
@@ -137,13 +138,14 @@ def load_transcriber(weights: Path, device: str, spec: ModelWeights) -> Transcri
         raise ValueError("CUDA tidak tersedia pada instalasi Torch ini.")
     # The verified file path keeps Whisper from fetching weights by model name.
     model = whisper.load_model(str(weights), device=device).eval()
+    beam_options = {} if beam_size is None else {"beam_size": beam_size}
 
     def transcribe(samples: Samples) -> str:
         writable_samples = np.array(samples, dtype=np.float32, order="C", copy=True)
         with torch.inference_mode():
             result = model.transcribe(
                 writable_samples, language="id", task="transcribe", temperature=0.0,
-                fp16=cuda, condition_on_previous_text=False, verbose=None,
+                fp16=cuda, condition_on_previous_text=False, verbose=None, **beam_options,
             )
             if cuda:
                 torch.cuda.synchronize(device=device)
@@ -357,6 +359,7 @@ def write_details(output: Path, details: list[dict]) -> None:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model", choices=MODELS, default="small", help="Model Whisper multilingual (default: small).")
+    parser.add_argument("--decoding", choices=DECODING_BEAMS, default="greedy", help="beam5 tersedia untuk small.")
     parser.add_argument("--cache-dir", type=Path, help="Direktori bobot model terpilih.")
     parser.add_argument("--device", default="cpu", help="cpu, cuda, atau cuda:N (default: cpu)")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -369,13 +372,17 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if not re.fullmatch(r"cpu|cuda(?::[0-9]+)?", args.device):
         parser.error("--device harus cpu, cuda, atau cuda:N.")
+    if args.decoding == "beam5" and args.model != "small":
+        parser.error("--decoding beam5 hanya tersedia untuk --model small.")
 
     spec = MODELS[args.model]
+    beam_size = DECODING_BEAMS[args.decoding]
     cache = args.cache_dir or DEFAULT_CACHE / f"whisper-{spec.name}"
     weights = cache.expanduser() / spec.filename
     report = {"pipeline": f"whisper-{spec.name}-id-mono16k-six-digits-v2",
               "whisper_release": WHISPER_VERSION, "whisper_revision": WHISPER_REVISION,
-              "model": spec.name, "weights_sha256": spec.sha256}
+              "model": spec.name, "weights_sha256": spec.sha256,
+              "decoding_profile": args.decoding, "beam_size": beam_size}
     try:
         if args.command == "download":
             download_weights(weights, spec)
@@ -384,7 +391,7 @@ def main(argv: list[str] | None = None) -> int:
             examples = read_manifest(args.manifest) if args.command == "evaluate" else None
             output = details_path(args.details_output) if args.command == "evaluate" and args.details_output else None
             started = perf_counter()
-            transcribe = load_transcriber(weights, args.device, spec)
+            transcribe = load_transcriber(weights, args.device, spec, beam_size=beam_size)
             report.update(device=args.device, model_load_ms=round((perf_counter() - started) * 1000, 1))
             if examples is None:
                 result = run_clip(args.audio, transcribe)

@@ -173,3 +173,34 @@ popd
 ```
 
 Bandingkan kecocokan enam digit utuh, penolakan klip tanpa kode dan kasus turunan, galat teknis, serta p50/p95 klip dan waktu muat model. Simpan agregat terminal untuk kedua run. Konfigurasi decoding, normalisasi, dan pencocokan sama. Kode challenge tetap hanya dipakai setelah transkripsi.
+
+### Perbandingan model yang dilaporkan pengguna
+
+Kedua model diuji pada 18 rekaman kode dari tiga pembicara, dengan tiga rekaman per kode. Hasil exact match yang dilaporkan sebagai berikut.
+
+| Kode | `small` | `medium` |
+| --- | ---: | ---: |
+| `012345` | 3/3 | 3/3 |
+| `472916` | 3/3 | 1/3 |
+| `447296` | 3/3 | 3/3 |
+| `000111` | 2/3 | 0/3 |
+| `908207` | 1/3 | 3/3 |
+| `583062` | 3/3 | 3/3 |
+| **Total** | **15/18** | **13/18** |
+
+Keduanya menolak tiga rekaman tanpa kode. Hasil ini bersifat eksploratif dan belum mengestimasi akurasi umum.
+
+## Perbandingan decoding small di Windows CMD
+
+Baseline memanggil API Python `model.transcribe()` dengan temperatur skalar `0.0` tanpa `beam_size`. Pada rilis `20250625`, `DecodingOptions.beam_size` default ke `None`, sehingga model memilih `GreedyDecoder`. Default `beam_size=5` yang tercantum pada CLI resmi Whisper tidak diterapkan oleh panggilan API Python ini. Temperatur skalar hanya mencoba satu nilai, jadi eksperimen ini tidak menambah fallback sampling. [Pemilihan decoder resmi](https://github.com/openai/whisper/blob/31243bad24cc746f07d4c8bfdd2d974872cb1803/whisper/decoding.py#L546) · [API dan CLI transcribe resmi](https://github.com/openai/whisper/blob/31243bad24cc746f07d4c8bfdd2d974872cb1803/whisper/transcribe.py)
+
+`--decoding greedy` tetap default. Satu pembanding, `--model small --decoding beam5`, meneruskan `beam_size=5` pada bobot `small` yang sama. Bahasa Indonesia, temperatur, preprocessing, normalisasi, dan pencocokan tetap sama. Kode ekspektasi hanya dibandingkan setelah transkripsi. Agregat JSON menampilkan `decoding_profile` serta `beam_size` (`null` untuk greedy, `5` untuk beam5).
+
+Dari root checkout jalankan perintah berikut secara berurutan. Gunakan manifest, urutan klip, dan perangkat yang sama. Tidak perlu mengunduh bobot baru. Pilih dua nama laporan baru di luar checkout dan simpan agregat terminal dari masing-masing run. Bandingkan exact match per kode dan keseluruhan, kasus tanpa kode, galat teknis, serta latency. Data pilot tetap terbatas pada tiga pembicara.
+
+```bat
+pushd backend
+..\.venv\Scripts\python.exe -m app.spoken_challenge --model small --decoding greedy --cache-dir "%LOCALAPPDATA%\VoiceAttend\whisper-small" --device cuda:0 evaluate "C:\uji-stt\manifest.csv" --details-output "C:\uji-stt\details-small-greedy-01.json"
+..\.venv\Scripts\python.exe -m app.spoken_challenge --model small --decoding beam5 --cache-dir "%LOCALAPPDATA%\VoiceAttend\whisper-small" --device cuda:0 evaluate "C:\uji-stt\manifest.csv" --details-output "C:\uji-stt\details-small-beam5-01.json"
+popd
+```

@@ -233,7 +233,7 @@ class ExperimentTests(unittest.TestCase):
                     "--model", "medium", "--cache-dir", str(folder),
                     "evaluate", str(manifest), "--details-output", str(path),
                 ]), 1)
-            load.assert_called_once_with(folder / "medium.pt", "cpu", stt.MODELS["medium"])
+            load.assert_called_once_with(folder / "medium.pt", "cpu", stt.MODELS["medium"], beam_size=None)
             transcribe.assert_called_once_with(samples)
             rows = json.loads(path.read_text(encoding="utf-8"))
             self.assertEqual([row["case"] for row in rows], [1, 2, 3, 4])
@@ -303,3 +303,51 @@ class ExperimentTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "SHA-256"):
                     stt.load_transcriber(weights, "cpu", medium)
                 connect.assert_not_called()
+
+    def test_cli_small_beam5_changes_only_beam_size_from_baseline(self):
+        with tempfile.TemporaryDirectory() as root:
+            folder = Path(root)
+            weights = folder / "small.pt"
+            weights.write_bytes(b"fixture")
+            spec = replace(stt.MODELS["small"], sha256=stt.checksum(weights))
+            audio = folder / "clip.wav"
+            audio.write_bytes(b"audio fixture")
+            torch = Mock()
+            torch.inference_mode.return_value = MagicMock()
+            whisper = Mock()
+            model = whisper.load_model.return_value.eval.return_value
+            model.transcribe.return_value = {"text": "012345"}
+
+            with (
+                patch.dict(stt.MODELS, {"small": spec}),
+                patch.object(stt, "version", return_value=stt.WHISPER_VERSION),
+                patch.dict("sys.modules", {"torch": torch, "whisper": whisper}),
+                patch.object(stt, "decode_pcm", return_value=np.zeros(2, dtype=np.float32)),
+            ):
+                for profile, beam in (("greedy", None), ("beam5", 5)):
+                    with self.subTest(profile=profile), patch.object(stt.sys, "stdout", new_callable=io.StringIO) as stdout:
+                        self.assertEqual(stt.main([
+                            "--model", "small", "--cache-dir", root, "--decoding", profile,
+                            "transcribe", str(audio),
+                        ]), 0)
+                        report = json.loads(stdout.getvalue())
+                        self.assertEqual(report["decoding_profile"], profile)
+                        self.assertEqual(report["beam_size"], beam)
+                        self.assertEqual(report["code"], "012345")
+
+            baseline, candidate = [call.kwargs for call in model.transcribe.call_args_list]
+            self.assertEqual(baseline, {
+                "language": "id", "task": "transcribe", "temperature": 0.0, "fp16": False,
+                "condition_on_previous_text": False, "verbose": None,
+            })
+            self.assertEqual(candidate, {**baseline, "beam_size": 5})
+
+    def test_cli_does_not_offer_beam5_for_medium(self):
+        with (
+            patch.object(stt, "load_transcriber") as load,
+            patch.object(stt.sys, "stderr", new_callable=io.StringIO),
+            self.assertRaises(SystemExit) as error,
+        ):
+            stt.main(["--model", "medium", "--decoding", "beam5", "evaluate", "manifest.csv"])
+        self.assertEqual(error.exception.code, 2)
+        load.assert_not_called()
