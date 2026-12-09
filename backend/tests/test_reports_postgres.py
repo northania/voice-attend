@@ -11,7 +11,7 @@ from datetime import datetime, time, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import httpx
 import psycopg
@@ -19,9 +19,11 @@ from psycopg.conninfo import make_conninfo
 
 from app.admin import token_hash
 from app.audio import AudioQuality
+from app.challenges import ISSUE_SCOPE, issue
 from app.config import Settings
 from app.connections import database_status
 from app.main import create_app
+from app.operations import run_operation
 from app.reports import CORRECTION_SCOPE
 from app.reports_store import correct_attendance
 from app.sessions import WIB
@@ -29,6 +31,7 @@ from app.verification_score import decide
 from app.verification_store import VerificationStore, lock_attendance_pair, verification_unavailable
 from test_reports import CODE, ORIGIN
 from test_realtime import subscribe, wait_for_signal
+from test_verification import FIXTURE_KEY
 
 PORT = os.environ.get("VOICEATTEND_TEST_PG_PORT")
 
@@ -65,6 +68,17 @@ class ReportsPostgresTests(unittest.IsolatedAsyncioTestCase):
     async def rows(self, query, args=()):
         async with self.pool.connection() as db:
             return await (await db.execute(query, args)).fetchall()
+
+    async def admit_verification(self, store, sid, student):
+        async with self.pool.connection() as db:
+            async def mutate(operation_id):
+                return await issue(db, operation_id, sid, student, FIXTURE_KEY)
+
+            status, body = await run_operation(db, ISSUE_SCOPE, uuid4(), {}, mutate, referenced=True)
+        self.assertEqual(status, 201)
+        reservation = await store.reserve(uuid4(), bytes(32))
+        attempt = await store.admit(reservation, sid, student, UUID(body["data"]["challenge_id"]))
+        return reservation, attempt
 
     async def seed_session(self, day, *, closed_at=None, starts=time.min, ends=time.max):
         sid = uuid4()
@@ -284,8 +298,7 @@ class ReportsPostgresTests(unittest.IsolatedAsyncioTestCase):
         sid = await self.seed_session(self.now.date())
         student, _ = await self.seed_student("Verifikasi serentak", self.now - timedelta(minutes=1))
         verification = VerificationStore(self.pool)
-        reservation = await verification.reserve(uuid4(), bytes(32))
-        attempt = await verification.admit(reservation, sid, student)
+        reservation, attempt = await self.admit_verification(verification, sid, student)
         correction_locked, verification_waiting, release = asyncio.Event(), asyncio.Event(), asyncio.Event()
 
         async def hold_correction(db, *pair):
@@ -307,7 +320,7 @@ class ReportsPostgresTests(unittest.IsolatedAsyncioTestCase):
                     await asyncio.wait_for(correction_locked.wait(), 3)
                     automatic = tasks.create_task(verification.complete(
                         reservation, attempt, sid, student,
-                        AudioQuality(True, 3000, []), decide(0.9, 0.2),
+                        AudioQuality(True, 3000, []), decide(0.9, 0.2), "matched",
                     ))
                     await asyncio.wait_for(verification_waiting.wait(), 3)
                 finally:
@@ -326,12 +339,10 @@ class ReportsPostgresTests(unittest.IsolatedAsyncioTestCase):
         sid = await self.seed_session(self.now.date())
         student, _ = await self.seed_student("Riwayat", self.now - timedelta(minutes=1))
         store = VerificationStore(self.pool)
-        reservation = await store.reserve(uuid4(), bytes(32))
-        attempt = await store.admit(reservation, sid, student)
-        await store.complete(reservation, attempt, sid, student, AudioQuality(True, 2000, []), decide(0.8, 0.2))
+        reservation, attempt = await self.admit_verification(store, sid, student)
+        await store.complete(reservation, attempt, sid, student, AudioQuality(True, 2000, []), decide(0.8, 0.2), "matched")
         for _ in range(20):
-            next_reservation = await store.reserve(uuid4(), bytes(32))
-            await store.admit(next_reservation, sid, student)
+            next_reservation, _ = await self.admit_verification(store, sid, student)
             await store.fail(next_reservation, verification_unavailable(), None)
         initial = (await self.client.get(self.report(sid, student))).json()["data"]
         self.assertEqual(initial["row"]["attendance"]["source"], "voice")
@@ -346,6 +357,30 @@ class ReportsPostgresTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(detail["corrections"]), 20)
         self.assertEqual(detail["corrections"][0]["reason"], "Konfirmasi fixture 20")
         self.assertEqual(detail["corrections"][-1]["reason"], "Konfirmasi fixture 1")
+
+    async def test_legacy_and_spoken_challenge_attempts_have_distinct_results(self):
+        sid = await self.seed_session(self.now.date())
+        student, _ = await self.seed_student("Riwayat lama", self.now - timedelta(minutes=1))
+        async with self.pool.connection() as db:
+            await db.execute(
+                """
+                INSERT INTO voiceattend.verification_attempts
+                    (id, operation_id, session_id, student_id, submitted_at, finished_at, state,
+                     quality_passed, model_result, reason_code)
+                SELECT %s, operation_id, %s, student_id, %s, %s, 'decided', true, 'TOLAK', 'LOW_SCORE'
+                FROM voiceattend.enrollment_recordings WHERE student_id = %s AND slot = 1
+                """,
+                (uuid4(), sid, self.now, self.now, student),
+            )
+        store = VerificationStore(self.pool)
+        reservation, attempt = await self.admit_verification(store, sid, student)
+        await store.complete(reservation, attempt, sid, student, AudioQuality(True, 3000, []), None, "mismatch")
+        detail = (await self.client.get(self.report(sid, student))).json()["data"]
+        current, legacy = detail["attempts"]
+        self.assertEqual((legacy["model_result"], legacy["code_check"]), ("TOLAK", None))
+        self.assertEqual((current["model_result"], current["code_check"]), (None, "mismatch"))
+        self.assertEqual(current["state"], "challenge_rejected")
+        self.assertNotIn("challenge_id", current)
 
 
     async def test_documented_cmd_client_through_real_asgi(self):

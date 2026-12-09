@@ -2,6 +2,8 @@
 
 Gunakan **SQL Editor di Dashboard Supabase** untuk menerapkan migration dari Codex web. Skema dikelola oleh file SQL berurutan di `supabase/migrations/`. Versi dicatat di `voiceattend.schema_migrations` oleh file migration itu sendiri. Untuk proyek ini, gunakan riwayat tersebut dan jalur SQL Editor yang sama untuk migration berikutnya.
 
+Jika skema awal dan login runtime sudah terpasang, lanjutkan ke [migration tambahan spoken challenge](spoken-challenge-migration.md). Proyek baru menyelesaikan panduan fondasi ini terlebih dahulu.
+
 ## 1. Pilih project development
 
 Masuk ke [Supabase Dashboard](https://supabase.com/dashboard/projects), buka project **development** yang masih kosong, lalu pilih **SQL Editor → New query**. Pastikan nama project benar sebelum menjalankan SQL. Gunakan role editor bawaan `postgres`, yang memerlukan hak membuat skema dan role. Role ini menjadi pemilik objek migration.

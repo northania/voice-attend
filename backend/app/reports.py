@@ -85,7 +85,7 @@ async def post_correction(request: Request, session_id: str, student_id: str, ad
     payload = {"session_id": str(sid), "student_id": str(student), "status": status, "reason": reason}
 
     async with session_connection(request) as db:
-        async def mutate():
+        async def mutate(_operation_id):
             response = await correct_attendance(db, sid, student, admin[0], status, reason)
             await notify(db, REPORT, sid)
             return response

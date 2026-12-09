@@ -10,7 +10,7 @@ from psycopg_pool import AsyncConnectionPool
 
 from .config import Settings
 
-REQUIRED_MIGRATION = "20261203000100"
+REQUIRED_MIGRATION = "20261209000100"
 ENROLLMENT_BUCKET = "enrollment-audio"
 
 BACKEND_IDENTITY = """

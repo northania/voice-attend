@@ -261,9 +261,17 @@ $("#search").addEventListener(
 );
 
 // ------------------------------------------------------------ detail
-const ATTEMPT_STATE = { pending: "Diproses", quality_rejected: "Kualitas ditolak", decided: "Diputuskan", failed: "Gagal" };
-const MODEL = { HADIR: "Cocok (HADIR)", ULANGI: "Perlu diulang", TOLAK: "Tidak cocok" };
+const ATTEMPT_STATE = { pending: "Diproses", quality_rejected: "Kualitas ditolak", challenge_rejected: "Pemeriksaan kode tidak lolos", decided: "Diputuskan", failed: "Gagal diproses" };
+const CODE_CHECK = { matched: "Kode cocok", mismatch: "Kode tidak cocok", unreadable: "Kode tidak terbaca", not_run: "Kode belum diperiksa" };
+const MODEL = { HADIR: "Suara cocok (HADIR)", ULANGI: "Suara perlu diperiksa ulang", TOLAK: "Suara tidak cocok" };
 const STATUS_TEXT = { HADIR: "Hadir", TIDAK_HADIR: "Tidak hadir", BELUM_HADIR: "Belum hadir" };
+
+function attemptLabel(attempt) {
+  const stages = [ATTEMPT_STATE[attempt.state] || attempt.state, CODE_CHECK[attempt.code_check]];
+  if (attempt.model_result) stages.push(MODEL[attempt.model_result] || attempt.model_result);
+  else if (attempt.state === "challenge_rejected") stages.push("Suara tidak diperiksa");
+  return stages.filter(Boolean).join(" · ");
+}
 
 async function loadDetail(studentId, { quiet = false } = {}) {
   const box = $("#detail");
@@ -278,7 +286,7 @@ async function loadDetail(studentId, { quiet = false } = {}) {
     const a = d.row.attendance;
     const attempts = d.attempts.length
       ? d.attempts
-          .map((t) => `<li><span>${esc(formatDateTime(t.submitted_at))}</span><span>${esc(ATTEMPT_STATE[t.state] || t.state)}${t.model_result ? ` · ${esc(MODEL[t.model_result] || t.model_result)}` : ""}${t.reason_code ? ` <span class="muted">(${esc(t.reason_code)})</span>` : ""}</span></li>`)
+          .map((t) => `<li><span>${esc(formatDateTime(t.submitted_at))}</span><span>${esc(attemptLabel(t))}${t.reason_code ? ` <span class="muted">(${esc(t.reason_code)})</span>` : ""}</span></li>`)
           .join("")
       : `<li class="muted">Belum ada percobaan verifikasi.</li>`;
     const corrections = d.corrections.length

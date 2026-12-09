@@ -9,6 +9,7 @@ from .admin import router as admin_router
 from .api import APIError, api_error_response
 from .audio_routes import router as audio_router
 from .audio_temp import recover_audio_files
+from .challenges import router as challenge_router
 from .config import Settings
 from .connections import open_connections
 from .enrollment import router as enrollment_router
@@ -20,6 +21,7 @@ from .health import router as health_router
 from .model import ModelService
 from .reports import router as reports_router
 from .sessions import router as sessions_router
+from .stt import STTService
 from .verification import router as verification_router
 from .verification_store import VerificationStore, recover_verifications
 
@@ -27,6 +29,7 @@ from .verification_store import VerificationStore, recover_verifications
 def create_app() -> FastAPI:
     settings = Settings.load()
     model = ModelService(settings.model_device, settings.model_cache_dir)
+    stt = STTService(settings.stt_device, settings.stt_cache_dir)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -34,7 +37,7 @@ def create_app() -> FastAPI:
         async with open_connections(settings) as connections:
             app.state.database, app.state.storage = connections
             database, storage = connections
-            tasks = [asyncio.create_task(model.initialize()), asyncio.create_task(recover_audio_files())]
+            tasks = [asyncio.create_task(job) for job in (model.initialize(), stt.initialize(), recover_audio_files())]
             if database is not None:
                 tasks.append(asyncio.create_task(recover_verifications(VerificationStore(database))))
                 tasks.append(asyncio.create_task(listen(database, app.state.events)))
@@ -53,6 +56,7 @@ def create_app() -> FastAPI:
     app = FastAPI(title="VoiceAttend API", lifespan=lifespan)
     app.state.settings = settings
     app.state.model = model
+    app.state.stt = stt
     app.state.admin_attempts = deque()
     app.add_exception_handler(APIError, api_error_response)
     if settings.frontend_origins:
@@ -70,6 +74,7 @@ def create_app() -> FastAPI:
     app.include_router(enrollment_router)
     app.include_router(sessions_router)
     app.include_router(reports_router)
+    app.include_router(challenge_router)
     app.include_router(verification_router)
     app.include_router(event_router)
     return app

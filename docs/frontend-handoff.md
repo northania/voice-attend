@@ -20,7 +20,18 @@ curl.exe -i http://127.0.0.1:8000/api/v1/health/live
 curl.exe -i http://127.0.0.1:8000/api/v1/health
 ```
 
-Liveness memeriksa respons proses. Readiness melaporkan database, Storage dan model di `data.details` atau `error.details`. Untuk demo verifikasi dan enrollment, konfirmasi model `ready`. Backend yang sengaja tidak memuat model dapat mengembalikan readiness 200 dengan model `not_checked`. Uji satu klip melalui endpoint kualitas untuk memeriksa jalur FFmpeg.
+Liveness memeriksa respons proses. Readiness melaporkan `database`, `storage`, `model` (ECAPA), dan `stt` di `data.details` atau `error.details`. Untuk demo verifikasi konfirmasi keempatnya `ready` setelah mengikuti [setup spoken challenge](spoken-challenge-migration.md). Uji satu klip melalui endpoint kualitas untuk memeriksa jalur FFmpeg.
+
+### Cutover lokal spoken challenge
+
+1. Tutup frontend lama. Hentikan backend lama setelah operasi yang sedang diproses selesai. Pastikan tidak ada worker lama yang masih menerima submit absensi.
+2. Pada proyek demo yang sudah terpasang, terapkan hanya migration `20261209000100_spoken_challenge.sql` dan jalankan query verifikasi baca-saja dari [panduan migration](spoken-challenge-migration.md). Data dan migration awal tetap dipakai.
+3. Siapkan dependency Whisper, verifikasi cache bobot `small.pt`, dan atur `STT_DEVICE`, `STT_CACHE_DIR`, dan `SPOKEN_CHALLENGE_KEY` di sisi backend. Gunakan [panduan konfigurasi](spoken-challenge-migration.md#persiapan-windows-cmd). Isi `FRONTEND_ORIGINS=http://127.0.0.1:5173` untuk contoh satu laptop ini.
+4. Mulai backend baru dengan `.venv\Scripts\python.exe backend\run_local.py`. Tunggu `database`, `storage`, `model`, dan `stt` berstatus `ready`.
+5. Di CMD lain dari root repo, jalankan `.venv\Scripts\python.exe -m http.server 5173 --bind 127.0.0.1 --directory frontend`. Buka kembali frontend dari `http://127.0.0.1:5173` dan muat ulang tab lama bila perlu. `127.0.0.1` harus konsisten di kedua origin.
+6. Jalankan [uji browser di laptop](verification-testing.md#uji-frontend-di-laptop). Pilih sesi dan profil demo karena percobaan dan kehadiran yang berhasil akan tercatat.
+
+UI sebelum challenge mendapat 422 pada submit karena `challenge_id` sekarang wajib. Jika runtime demo belum siap, jeda penerimaan absensi otomatis sampai backend challenge pulih.
 
 ## Origin, cookie, dan CORS
 
@@ -79,7 +90,7 @@ Cookie `va_admin` bersifat host-only, `HttpOnly`, `SameSite=Strict`, ber-path `/
 Urutan integrasi yang disarankan.
 
 1. Tetapkan origin dan base URL, lalu cek health. Hubungkan pemilih mahasiswa/sesi dan baca detail.
-2. Sambungkan recorder atau unggah file, cek kualitas, lalu integrasikan enrollment dan verifikasi. Simpan key dan Blob untuk retry.
+2. Sambungkan recorder atau unggah file, cek kualitas, lalu integrasikan enrollment dan verifikasi. Untuk verifikasi, minta challenge sebelum rekam dan simpan challenge, key, dan Blob untuk retry. Ikuti [cutover tahap backend](spoken-challenge-design.md#rencana-frontend-dan-rollout).
 3. Uji cookie akses dosen sebelum menghubungkan pembuatan/penutupan sesi, rekap, koreksi, dan CSV.
 4. Hubungkan SSE setelah snapshot GET berfungsi. Gunakan `sync` dan event invalidasi untuk refetch, lalu jalankan checklist browser.
 
@@ -88,7 +99,7 @@ Urutan integrasi yang disarankan.
 | 01 Beranda | Opsional `GET /health` atau `GET /health/live`. Deep Learning dan R.501 adalah teks tetap. |
 | 02a Daftar suara | `POST /audio/quality` per slot K01–K03 (200), lalu `POST /enrollments` (201). Tampilkan kualitas per slot dan tunggu konfirmasi 201 sebelum menganggap profil tersedia. |
 | 02b Mulai absensi | `GET /students?q=…&limit=50&offset=0`, `GET /sessions?status=active`, `GET /sessions/{session_id}` (masing-masing 200) dan `GET /events`. Simpan UUID dari hasil pilihan. Pertahankan pilihan yang masih valid setelah refetch. |
-| 03 Rekam suara | Baca detail sesi, cek `POST /audio/quality`, lalu `POST /sessions/{session_id}/verifications` (200 setelah hasil difinalisasi). Pemutar, bentuk gelombang, dan prompt angka adalah elemen frontend. |
+| 03 Rekam suara | Baca detail sesi, panggil `POST /sessions/{session_id}/spoken-challenges` (201), tampilkan enam digit dan countdown, rekam, cek `POST /audio/quality` bila perlu, lalu `POST /sessions/{session_id}/verifications` (200 setelah hasil difinalisasi). |
 | 04 Hasil verifikasi | Gunakan respons submit di memori bersama identitas dan sesi yang sudah dipilih. Aksi peserta berikutnya menghapus pilihan, Blob dan hasil sebelumnya. |
 | 05 Akses dosen | `GET /admin/access` memeriksa sesi. `POST /admin/access` mengirim JSON `{"code":"<input dosen>"}` (200 dan cookie). |
 | 06 Panel dosen | Pilih sesi via GET publik. `GET /admin/sessions/{session_id}/report` dan `GET /admin/sessions/{session_id}/report/{student_id}` (200). Koreksi via POST pada path detail + `/corrections` (201). Tutup sesi via POST `/admin/sessions/{session_id}/close` (200). CSV via GET `/admin/sessions/{session_id}/report.csv` (200). SSE admin via `GET /admin/events`. Kunci panel via `DELETE /admin/access` (204 tanpa body). |
@@ -102,7 +113,8 @@ Daftar memakai `items` dan `next_offset` (null pada halaman terakhir). Pencarian
 | --- | --- |
 | `POST /audio/quality` | File `audio`. |
 | `POST /enrollments` | Teks `name` (1–60 karakter setelah trim), `nim` (string 10 digit ASCII), `consent_accepted` (literal `true`), `consent_version` (`demo-v1`), serta file `audio_1`, `audio_2`, `audio_3` untuk K01, K02, K03. |
-| `POST /sessions/{session_id}/verifications` | Teks `student_id` berupa UUID dari daftar, serta file `audio`. |
+| `POST /sessions/{session_id}/spoken-challenges` | JSON `student_id` UUID dari daftar, dengan key penerbitan. Respons berisi `challenge_id`, `code` sebagai string, `expires_at`, dan `server_now`. |
+| `POST /sessions/{session_id}/verifications` | Teks `student_id` berupa UUID dari daftar, `challenge_id` UUID dari respons penerbitan, serta file `audio`. Gunakan key submit sendiri. |
 
 Kirim semua field tepat satu kali. Gunakan `FormData` dengan nama file pada tiap Blob. Browser menetapkan `Content-Type` dan boundary sendiri. Batas 20.000.000 byte per file, 21.000.000 byte total untuk satu klip dan 61.000.000 byte total untuk tiga klip, termasuk overhead. Klip harus lolos kualitas berdurasi 2–30 detik. Server memeriksa ulang saat submit. Pemeriksaan kualitas juga menilai volume, clipping, estimasi ucapan dan rentang energi. Prompt ucapan berfungsi sebagai panduan pengguna.
 
@@ -114,11 +126,12 @@ Jika `CONSENT_VERSION_MISMATCH`, pakai `error.details.consent_version` untuk men
 
 Akses mikrofon lewat HTTPS atau origin loopback tepercaya. Tangani izin ditolak, perangkat tidak tersedia, dan browser tanpa MediaRecorder. Periksa `MediaRecorder.isTypeSupported` untuk kandidat seperti `audio/webm;codecs=opus`, `audio/ogg;codecs=opus`, atau `audio/mp4`. Gunakan tipe aktual hasil perekam dan beri ekstensi yang sesuai. FFmpeg menerima kontainer WAV, Matroska/WebM, Ogg, MP3, MOV/MP4/M4A/3GP, AAC dan FLAC bila isi dapat didekode. MIME atau ekstensi saja tidak menentukan keberhasilan. Coba Blob aktual lewat endpoint kualitas, dan sediakan unggah file sebagai alternatif. WAV PCM16 mono 16 kHz berhasil pada uji manual terdahulu. Kombinasi browser, kontainer dan codec MediaRecorder masih perlu diuji.
 
-Bedakan tiga hasil pada verifikasi.
+Bedakan empat hasil pada verifikasi.
 
 | Field | Arti untuk UI |
 | --- | --- |
 | `quality.accepted` | Lolos kualitas audio. Jika false, tampilkan `issues`, izinkan rekam ulang, dan `model_result` null. |
+| `code_check` | `not_run`, `matched`, `mismatch`, atau `unreadable`. Speaker hanya dijalankan bila kode cocok. |
 | `model_result` | `HADIR`, `ULANGI`, `TOLAK`, atau null. Skor, margin, dan embedding tidak ada pada respons publik. |
 | `attendance_state` | `saved` mengonfirmasi catatan baru. `already_recorded` mengonfirmasi catatan sebelumnya ada tanpa menyatakan status akhir setelah koreksi dosen. `not_recorded` tidak menambah catatan. 503 berarti keberhasilan belum terkonfirmasi. |
 
@@ -161,10 +174,10 @@ Contoh respons 201 enrollment. `GET /students` mengembalikan objek mahasiswa yan
 {"data":{"student":{"id":"10000000-0000-4000-8000-000000000001","nim":"0123456789","name":"Peserta Demo"},"registered_at":"2099-04-01T00:45:00Z"}}
 ```
 
-Contoh respons 200 verifikasi. Request menggunakan multipart `student_id` dan `audio` dengan key untuk aksi verifikasi itu.
+Contoh respons 200 verifikasi. Request menggunakan multipart `student_id`, `challenge_id`, dan `audio` dengan key submit yang berbeda dari aksi penerbitan.
 
 ```json
-{"data":{"attempt_id":"30000000-0000-4000-8000-000000000001","quality":{"accepted":true,"duration_ms":3600,"issues":[]},"model_result":"HADIR","attendance_state":"saved","attendance_recorded_at":"2099-04-01T01:10:10Z"}}
+{"data":{"attempt_id":"30000000-0000-4000-8000-000000000001","quality":{"accepted":true,"duration_ms":3600,"issues":[]},"code_check":"matched","model_result":"HADIR","attendance_state":"saved","attendance_recorded_at":"2099-04-01T01:10:10Z"}}
 ```
 
 Contoh JSON request untuk pembuatan sesi. Respons 201 berisi `data.session` dan `data.server_now`. Jam `08:00` WIB menjadi `2099-04-01T01:00:00Z` di `starts_at`. Gunakan JSON `{}` untuk menutup sesi.
@@ -195,7 +208,7 @@ Contoh HTTP 422 untuk NIM yang gagal validasi.
 {"error":{"error_code":"VALIDATION_ERROR","message":"Input tidak valid.","details":{"field":"nim"}}}
 ```
 
-Buat `Idempotency-Key` UUID per aksi enrollment, verifikasi, buat/tutup sesi, atau koreksi. Simpan key, field, dan Blob yang sama di memori selama retry. Pada timeout, 503, atau `REQUEST_IN_PROGRESS`, pertahankan key serta payload dan gunakan `Retry-After` bila ada. Respons sukses replay tetap sama selama masa jaminan 24 jam. Ganti key hanya ketika ada aksi baru, klip diganti, atau field dikoreksi untuk submit baru. Setelah jangka retry habis, rekonsiliasi snapshot sebelum memulai aksi baru. Pemeriksaan kualitas, GET, buka dan kunci panel tidak memakai key. Retry verifikasi yang sudah melewati admission dapat selesai setelah sesi tutup.
+Buat `Idempotency-Key` UUID per aksi enrollment, penerbitan challenge, verifikasi, buat/tutup sesi, atau koreksi. Simpan key, field, dan Blob yang sama di memori selama retry. Pada timeout, 503, atau `REQUEST_IN_PROGRESS`, pertahankan key serta payload dan gunakan `Retry-After` bila ada. Masa replay 24 jam dihitung sejak reservasi awal. Untuk rekaman baru, minta challenge baru dan pakai key submit baru. Setelah jangka retry habis, rekonsiliasi snapshot sebelum memulai aksi baru. Pemeriksaan kualitas, GET, buka dan kunci panel tidak memakai key. Retry verifikasi yang sudah melewati admission dapat selesai setelah expiry maupun sesi tutup.
 
 | HTTP | Penanganan |
 | --- | --- |
@@ -203,11 +216,11 @@ Buat `Idempotency-Key` UUID per aksi enrollment, verifikasi, buat/tutup sesi, at
 | 401 | `INVALID_ADMIN_CODE` pada login meminta input ulang. `ADMIN_ACCESS_REQUIRED` pada akses terlindungi menutup stream, membersihkan data admin, dan mengarahkan ke akses dosen. |
 | 403 | `ORIGIN_FORBIDDEN` pada mutasi admin. Periksa skema, host, port, proxy, dan allowlist. Jika browser memblokir CORS, JavaScript mungkin hanya melihat galat jaringan. |
 | 404 | `SESSION_NOT_FOUND`, `STUDENT_NOT_FOUND`, atau `PARTICIPANT_NOT_FOUND`. Refetch pilihan atau rekap yang relevan. |
-| 409 | `NIM_ALREADY_EXISTS` tandai NIM; `CONSENT_VERSION_MISMATCH` perbarui naskah; `SESSION_ALREADY_EXISTS` tandai nomor/tanggal; `SESSION_NOT_ACTIVE` refetch pemilih; `SESSION_NOT_STARTED` cegah penutupan/koreksi. Tangani juga `REQUEST_IN_PROGRESS`, `IDEMPOTENCY_KEY_REUSED`, dan `IDEMPOTENCY_KEY_EXPIRED`. |
+| 409 | `CHALLENGE_EXPIRED`, `CHALLENGE_SUPERSEDED`, dan `CHALLENGE_ALREADY_CLAIMED` meminta tindakan baru dengan kode serta rekaman baru. `REQUEST_IN_PROGRESS` memakai retry identik. Kode lain mengikuti [kontrak](api-contract.md), termasuk `SESSION_NOT_ACTIVE`, `NIM_ALREADY_EXISTS`, dan galat idempotensi. |
 | 413 / 415 | `AUDIO_TOO_LARGE`, `AUDIO_FORMAT_UNSUPPORTED`, atau `UNSUPPORTED_CONTENT_TYPE`. Periksa ukuran, jenis body, dan dekode. |
 | 422 | `VALIDATION_ERROR`, `CONSENT_REQUIRED`, `AUDIO_UNREADABLE`, atau `AUDIO_QUALITY_FAILED`. Tampilkan alasan field, persetujuan, atau klip; untuk enrollment, `details.slots` memuat isu per slot saat kualitas gagal. |
 | 429 | `TOO_MANY_ATTEMPTS` saat akses dosen. Hormati `Retry-After`. |
-| 503 | `SERVICE_UNAVAILABLE`, `ENROLLMENT_UNAVAILABLE`, `VERIFICATION_UNAVAILABLE`, atau `REALTIME_UNAVAILABLE`. Pertahankan masukan saat pemrosesan belum terkonfirmasi. Jangan menampilkan kehadiran tersimpan. Untuk SSE, jadwalkan sambungan ulang. |
+| 503 | `SERVICE_UNAVAILABLE`, `ENROLLMENT_UNAVAILABLE`, `VERIFICATION_UNAVAILABLE`, `STT_BUSY`, `STT_UNAVAILABLE` atau `REALTIME_UNAVAILABLE`. Pertahankan masukan saat pemrosesan belum terkonfirmasi. Jangan menampilkan kehadiran tersimpan. Untuk SSE, jadwalkan sambungan ulang. |
 
 ## SSE, waktu, dan unduh CSV
 
@@ -224,7 +237,7 @@ Gunakan [cakupan OpenAPI di kontrak](api-contract.md#cakupan-openapi) untuk memb
 | Alur backend tersedia | Uji manual yang dilaporkan pengguna |
 | --- | --- |
 | Kualitas dan model, enrollment tiga klip, daftar mahasiswa | Windows dan Supabase. Kualitas diterima, enrollment dan replay 201, duplikasi NIM ditolak, profil ditemukan di daftar. [Uji audio](audio-model-testing.md), [uji enrollment](enrollment-testing.md) |
-| Sesi, verifikasi dan status simpan | Windows dan Supabase. Buat, replay, detail dan tutup sesi; verifikasi baru tersimpan, replay identik, percobaan berikutnya sudah tercatat, dan satu suara berbeda ditolak. Contoh tersebut tidak mengukur akurasi. [Uji sesi](session-testing.md), [uji verifikasi](verification-testing.md) |
+| Sesi, verifikasi dan status simpan | Windows dan Supabase pada alur sebelum challenge. Buat, replay, detail dan tutup sesi; verifikasi baru tersimpan, replay identik, percobaan berikutnya sudah tercatat, dan satu suara berbeda ditolak. Backend challenge masih perlu uji Windows menyeluruh. [Uji sesi](session-testing.md), [uji verifikasi](verification-testing.md) |
 | Akses dosen, rekap, detail, koreksi, CSV | Windows dan Supabase. Akses dikunci dan tidak dapat dipakai kembali; koreksi dan audit replay sesuai, serta isi ekspor sesuai koreksi. Impor kolom dan NIM nol awal di Excel belum diverifikasi manual. [Uji akses](admin-access-testing.md), [uji rekap](reports-testing.md) |
 | SSE publik dan admin | Windows CMD dengan Session pooler. Pergantian jadwal, heartbeat, pemisahan rekap dalam pengamatan, penguncian stream admin, dan sync/refetch setelah menjalankan ulang klien CMD dilaporkan berhasil. [Uji realtime](realtime-testing.md) |
 
@@ -237,4 +250,4 @@ Gunakan [cakupan OpenAPI di kontrak](api-contract.md#cakupan-openapi) untuk memb
 - Uji pembuatan/penutupan sesi dengan WIB dan status dari backend. Uji rekap kosong, detail percobaan, koreksi beralasan, replay tanpa audit tambahan, unduh CSV dan impor Excel dengan nol awal.
 - Buka dua konteks browser. Uji stream publik/admin, perubahan jadwal, rekap privat, heartbeat, refetch gabungan, putus jaringan dan reconnect otomatis, serta berakhirnya akses admin. Uji proxy agar SSE tidak dibuffer. Restart backend dan pemulihan koneksi database belum diuji manual.
 
-Integrasi UI dan browser belum diverifikasi. Siapkan frontend kelompok, origin dev yang disepakati, dan satu lingkungan demo yang backend-nya dapat menjangkau Session pooler serta Storage melalui TLS dan sudah memiliki FFmpeg serta model. Uji lokal Cloud pada tahap handoff tidak memakai Supabase remote.
+Integrasi UI diuji di Chromium headless dengan respons API sintetis dan stream SSE loopback. Uji browser bersama FastAPI, mikrofon perangkat, model, dan Supabase demo masih perlu dilakukan. Gunakan origin yang disepakati dan ikuti [cutover lokal](#cutover-lokal-spoken-challenge).

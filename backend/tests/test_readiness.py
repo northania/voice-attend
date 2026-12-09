@@ -23,7 +23,7 @@ class ReadinessTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(readiness.status_code, 503)
         self.assertEqual(
             readiness.json()["error"]["details"],
-            {"database": "not_configured", "storage": "not_configured", "model": "not_checked"},
+            {"database": "not_configured", "storage": "not_configured", "model": "not_checked", "stt": "not_configured"},
         )
 
     async def test_failed_connection_and_pool_shutdown(self):
@@ -74,7 +74,7 @@ class ReadinessTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(await storage_status(client), expected)
 
     async def test_integrated_readiness_and_client_cleanup_with_mock_probes(self):
-        settings = Settings((), None, "https://storage.invalid", "sb_secret_fixture", None)
+        settings = Settings((), None, "https://storage.invalid", "sb_secret_fixture", None, challenge_key=bytes(32))
         with patch.object(Settings, "load", return_value=settings):
             app = create_app()
         transport = httpx.MockTransport(
@@ -87,6 +87,8 @@ class ReadinessTests(unittest.IsolatedAsyncioTestCase):
             with patch("app.connections.httpx.AsyncClient", return_value=storage):
                 async with app.router.lifespan_context(app):
                     with patch("app.health.database_status", return_value="ready"):
+                        self.assertEqual((await client.get("/api/v1/health")).status_code, 503)
+                        app.state.stt.status = "ready"
                         readiness = await client.get("/api/v1/health")
                         self.assertEqual(readiness.status_code, 200)
                         self.assertEqual(readiness.json()["data"]["details"]["model"], "not_checked")

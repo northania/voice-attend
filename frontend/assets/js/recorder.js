@@ -100,6 +100,7 @@ export class ClipRecorder {
     this.quality = null;
     this.error = "";
     this.playing = false;
+    this.starting = false;
     this.playProgress = 0;
     this.audio = new Audio();
     this.audio.addEventListener("ended", () => this._setPlaying(false));
@@ -133,21 +134,31 @@ export class ClipRecorder {
   }
 
   async start() {
-    if (this.phase === "recording") return;
+    if (this.phase === "recording" || this.starting) return;
     if (!canRecord()) {
       this.phase = "error";
       this.error = "Browser ini tidak mendukung perekaman. Gunakan Unggah audio.";
       return this._emit();
     }
     this.reset({ silent: true });
+    const id = this.clipId;
+    this.starting = true;
+    this._emit();
     let stream;
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
     } catch (err) {
+      if (this.clipId !== id) return;
+      this.starting = false;
       this.phase = "error";
       this.error = micErrorText(err);
       return this._emit();
     }
+    if (this.clipId !== id) {
+      stream.getTracks().forEach((track) => track.stop());
+      return;
+    }
+    this.starting = false;
     const mime = pickMime();
     let mr;
     try {
@@ -196,11 +207,8 @@ export class ClipRecorder {
 
     mr.addEventListener("dataavailable", (e) => e.data?.size && chunks.push(e.data));
     mr.addEventListener("stop", () => {
-      clearInterval(this.timer);
-      cancelAnimationFrame(this.raf);
-      stream.getTracks().forEach((t) => t.stop());
-      this.ctx?.close?.();
-      this.ctx = null;
+      if (this.mr !== mr) return;
+      this.releaseRecording();
       const type = mr.mimeType || mime || "audio/webm";
       const blob = new Blob(chunks, { type });
       const file = new File([blob], `${this.name}-${Date.now()}.${extensionFor(type)}`, { type });
@@ -214,8 +222,21 @@ export class ClipRecorder {
     if (this.mr && this.mr.state !== "inactive") this.mr.stop();
   }
 
+  releaseRecording() {
+    clearInterval(this.timer);
+    cancelAnimationFrame(this.raf);
+    this.stream?.getTracks().forEach((track) => track.stop());
+    this.ctx?.close?.();
+    this.ctx = null;
+    this.mr = null;
+    this.stream = null;
+  }
+
   /** Klip dari rekaman atau file unggahan. */
   async setClip(file, { fallbackLevels = [], fallbackMs = 0 } = {}) {
+    const id = ++clipCounter;
+    this.clipId = id;
+    this.starting = false;
     this.audio.pause();
     if (this.url) URL.revokeObjectURL(this.url);
     this.clip = null;
@@ -232,8 +253,6 @@ export class ClipRecorder {
       this.error = "Ukuran file melebihi 20 MB.";
       return this._emit();
     }
-    const id = ++clipCounter;
-    this.clipId = id;
     this.clip = file;
     this.url = URL.createObjectURL(file);
     this.audio.src = this.url;
@@ -288,6 +307,8 @@ export class ClipRecorder {
 
   reset({ silent = false } = {}) {
     this.stop();
+    this.releaseRecording();
+    this.starting = false;
     this.audio.pause();
     if (this.url) URL.revokeObjectURL(this.url);
     this.clip = null;

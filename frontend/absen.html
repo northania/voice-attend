@@ -63,8 +63,11 @@
           <section class="card card-pad main stack" style="gap:20px" aria-labelledby="prompt">
             <div class="stack" style="gap:8px">
               <span class="eyebrow">Ucapkan kalimat berikut</span>
-              <h2 id="prompt" class="prompt">“Saya hadir. Kode saya <span class="hl">[6 angka bebas]</span>.”</h2>
-              <p class="muted" style="font-size:14px">Contoh: “Saya hadir. Kode saya 4 8 2 9 1 7.” Rekam di tempat tenang. Durasi 2–30 detik.</p>
+              <h2 id="prompt" class="prompt">“Saya hadir. Kode saya <span class="hl" id="challenge-code">…</span>.”</h2>
+              <p id="challenge-reading" class="muted" style="font-size:14px"></p>
+              <p id="challenge-time" class="small muted"></p>
+              <p class="muted" style="font-size:14px">Baca digit satu per satu. Rekam atau unggah audio 2–30 detik yang menyebut kode yang sedang tampil.</p>
+              <button type="button" class="btn btn-sm" id="new-challenge" style="align-self:flex-start" hidden>Minta kode baru</button>
             </div>
             <div class="wave-box">
               <canvas id="wave" aria-hidden="true"></canvas>

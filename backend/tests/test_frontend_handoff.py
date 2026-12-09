@@ -28,7 +28,7 @@ class HandoffSchemaTests(unittest.TestCase):
         uploads = {
             "/audio/quality": ({"audio"}, set()),
             "/enrollments": ({"audio_1", "audio_2", "audio_3"}, {"name", "nim", "consent_accepted", "consent_version"}),
-            "/sessions/{session_id}/verifications": ({"audio"}, {"student_id"}),
+            "/sessions/{session_id}/verifications": ({"audio"}, {"student_id", "challenge_id"}),
         }
         for path, (files, fields) in uploads.items():
             with self.subTest(path=path):
@@ -42,7 +42,7 @@ class HandoffSchemaTests(unittest.TestCase):
                     self.assertEqual(schema["properties"][field]["type"], "string")
 
         for path in (
-            "/enrollments", "/sessions/{session_id}/verifications",
+            "/enrollments", "/sessions/{session_id}/verifications", "/sessions/{session_id}/spoken-challenges",
             "/admin/sessions", "/admin/sessions/{session_id}/close",
             "/admin/sessions/{session_id}/report/{student_id}/corrections",
         ):

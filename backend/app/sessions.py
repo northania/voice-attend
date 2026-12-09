@@ -208,7 +208,7 @@ async def create_session(request: Request, _admin: AdminSession) -> JSONResponse
     payload = await read_json(request)
     meeting, day, starts_at, ends_at = parse_creation(payload)
     async with session_connection(request) as db:
-        async def mutate():
+        async def mutate(_operation_id):
             response = await insert_session(db, meeting, day, starts_at, ends_at)
             await notify(db, SESSIONS)
             return response
@@ -250,7 +250,7 @@ async def close_session(request: Request, session_id: str, admin: AdminSession) 
         raise validation_error("body")
 
     async with session_connection(request) as db:
-        async def mutate():
+        async def mutate(_operation_id):
             return await finish_session(db, sid, admin[0])
 
         status, body = await run_operation(db, "admin:sessions:close", key, {"session_id": str(sid)}, mutate)

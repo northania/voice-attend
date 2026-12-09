@@ -12,6 +12,7 @@ from app.config import Settings
 from app.main import create_app
 from app.model import ModelInferenceError, ModelUnavailable
 from app.operations import Reservation
+from app.stt import stt_busy, stt_unavailable
 from app.verification_score import decide, score_profiles
 from app.verification_store import Attempt, VerificationStore
 
@@ -19,6 +20,7 @@ BASE = "http://127.0.0.1:8000"
 AUDIO = b"synthetic test bytes"
 PASSED = (np.zeros(48000, dtype=np.float32), AudioQuality(True, 3000, []))
 REJECTED = (np.zeros(4800, dtype=np.float32), AudioQuality(False, 300, ["DURATION_OUT_OF_RANGE"]))
+FIXTURE_KEY = b"\x11" * 32
 
 
 class ScoringTests(unittest.TestCase):
@@ -64,16 +66,22 @@ class VerificationMockTests(unittest.IsolatedAsyncioTestCase):
             self.app = create_app()
         self.app.state.database = None
         self.app.state.model = AsyncMock()
+        self.app.state.stt = AsyncMock()
+        self.app.state.stt.code.return_value = "000111"
         self.client = await self.enterAsyncContext(httpx.AsyncClient(
             transport=httpx.ASGITransport(app=self.app), base_url=BASE,
         ))
         self.student = uuid4()
+        self.challenge = uuid4()
         self.path = f"/api/v1/sessions/{uuid4()}/verifications"
         self.headers = {"Idempotency-Key": str(uuid4())}
 
-    async def post(self, *, headers=None, student=None):
+    async def post(self, *, headers=None, student=None, with_challenge=True):
+        data = {"student_id": str(self.student if student is None else student)}
+        if with_challenge:
+            data["challenge_id"] = str(self.challenge)
         return await self.client.post(
-            self.path, data={"student_id": str(self.student if student is None else student)},
+            self.path, data=data,
             files={"audio": ("fixture", AUDIO)}, headers=self.headers if headers is None else headers,
         )
 
@@ -82,6 +90,9 @@ class VerificationMockTests(unittest.IsolatedAsyncioTestCase):
         invalid = await self.post(student="untrusted name")
         self.assertEqual(missing_key.status_code, 400)
         self.assertEqual(invalid.json()["error"]["details"], {"field": "student_id"})
+        missing_challenge = await self.post(with_challenge=False)
+        self.assertEqual(missing_challenge.status_code, 422)
+        self.assertEqual(missing_challenge.json()["error"]["details"], {"field": "challenge_id"})
         response = await self.post()
         self.assertEqual(response.status_code, 503)
         self.assertEqual(response.json()["error"]["error_code"], "VERIFICATION_UNAVAILABLE")
@@ -91,11 +102,50 @@ class VerificationMockTests(unittest.IsolatedAsyncioTestCase):
         for model_error in (ModelUnavailable("internal model path"), ModelInferenceError("internal model path")):
             store = AsyncMock(spec=VerificationStore)
             store.reserve.return_value = Reservation(uuid4(), 1)
-            store.admit.return_value = Attempt(uuid4(), datetime.now(UTC))
+            store.admit.return_value = Attempt(uuid4(), datetime.now(UTC), b"fixture")
             self.app.state.model.embedding.side_effect = model_error
-            with patch("app.verification.VerificationStore", return_value=store), patch("app.verification.prepare_audio", return_value=PASSED):
+            with (
+                patch("app.verification.VerificationStore", return_value=store),
+                patch("app.verification.prepare_audio", return_value=PASSED),
+                patch("app.verification.decrypt_code", return_value="000111"),
+            ):
                 response = await self.post()
             self.assertEqual(response.status_code, 503)
             self.assertNotIn("internal model path", response.text)
             store.fail.assert_awaited_once()
             store.complete.assert_not_awaited()
+
+    async def test_code_outcomes_never_run_ecapa_without_a_match(self):
+        for extracted, state in (("000112", "mismatch"), (None, "unreadable")):
+            store = AsyncMock(spec=VerificationStore)
+            store.reserve.return_value = Reservation(uuid4(), 1)
+            store.admit.return_value = Attempt(uuid4(), datetime.now(UTC), b"fixture")
+            store.complete.return_value = {"data": {"code_check": state, "model_result": None}}
+            self.app.state.stt.code.return_value = extracted
+            with (
+                patch("app.verification.VerificationStore", return_value=store),
+                patch("app.verification.prepare_audio", return_value=PASSED),
+                patch("app.verification.decrypt_code", return_value="000111"),
+            ):
+                response = await self.post()
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(store.complete.await_args.args[-2:], (None, state))
+        self.app.state.model.embedding.assert_not_awaited()
+
+    async def test_stt_errors_are_retryable_without_ecapa(self):
+        for failure in (stt_busy(), stt_unavailable()):
+            store = AsyncMock(spec=VerificationStore)
+            store.reserve.return_value = Reservation(uuid4(), 1)
+            store.admit.return_value = Attempt(uuid4(), datetime.now(UTC), b"fixture")
+            self.app.state.stt.code.side_effect = failure
+            with (
+                patch("app.verification.VerificationStore", return_value=store),
+                patch("app.verification.prepare_audio", return_value=PASSED),
+                patch("app.verification.decrypt_code", return_value="000111"),
+            ):
+                response = await self.post()
+            self.assertEqual(response.status_code, 503)
+            self.assertEqual(response.json()["error"]["error_code"], failure.body["error_code"])
+            store.fail.assert_awaited_once()
+            store.complete.assert_not_awaited()
+        self.app.state.model.embedding.assert_not_awaited()

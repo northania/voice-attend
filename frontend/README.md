@@ -4,7 +4,7 @@ Frontend web untuk backend FastAPI VoiceAttend di repo ini. Dibuat dengan HTML, 
 
 ## Menjalankan di satu laptop (Windows CMD)
 
-1. Jalankan backend seperti biasa ([`docs/frontend-handoff.md`](../docs/frontend-handoff.md)), lalu isi satu baris ini di `backend\.env` dan restart backend:
+1. Ikuti [cutover backend spoken challenge](../docs/frontend-handoff.md#cutover-lokal-spoken-challenge). Sebelum mulai backend baru, isi origin ini di `backend\.env`:
 
    ```dotenv
    FRONTEND_ORIGINS=http://127.0.0.1:5173
@@ -28,7 +28,7 @@ Alamat API diatur di [`assets/js/config.js`](assets/js/config.js). Defaultnya ho
 | --- | --- | --- |
 | `index.html` | 01 Beranda | `GET /health/live` (indikator saja) |
 | `daftar-suara.html` | 02a Daftar suara | `POST /audio/quality` per slot, `POST /enrollments` |
-| `absen.html` | 02b Mulai absensi → 03 Rekam suara → 04 Hasil verifikasi | `GET /students`, `GET /sessions?status=active`, `GET /sessions/{id}`, `GET /events`, `POST /audio/quality`, `POST /sessions/{id}/verifications` |
+| `absen.html` | 02b Mulai absensi → 03 Rekam suara → 04 Hasil verifikasi | `GET /students`, `GET /sessions?status=active`, `GET /sessions/{id}`, `GET /events`, `POST /sessions/{id}/spoken-challenges`, `POST /audio/quality`, `POST /sessions/{id}/verifications` |
 | `akses-dosen.html` | 05 Akses dosen | `GET/POST /admin/access` |
 | `panel-dosen.html` | 06 Panel dosen | `GET /sessions`, `GET /admin/sessions/{id}/report(/{student_id})`, `POST .../corrections`, `POST .../close`, `GET .../report.csv`, `GET /admin/events`, `DELETE /admin/access` |
 | `sesi-baru.html` | 07 Buat sesi baru | `POST /admin/sessions` |
@@ -55,15 +55,18 @@ frontend/
 
 ## Perilaku penting dari kontrak API
 
-- **Idempotency-Key**: satu UUID per aksi (pendaftaran, verifikasi, buat/tutup sesi, koreksi). Key yang sama dipakai ulang selama datanya sama, misalnya saat timeout atau 503. Klip baru atau isian yang diubah otomatis mendapat key baru.
-- **Hasil verifikasi**: `saved` menampilkan *Kehadiran tersimpan*, dan `already_recorded` menampilkan *Kehadiran sudah tercatat*. `ULANGI`, `TOLAK` atau kualitas gagal tidak pernah ditampilkan sebagai hadir. Bila server menjawab 503, UI tidak menganggap hadir dan menawarkan kirim ulang dengan key yang sama.
+- **Idempotency-Key**: satu UUID per aksi. Saat hasil submit belum pasti, gunakan **Kirim ulang** dengan challenge, byte audio, dan key yang sama. Rekaman baru memakai kode challenge dan key baru.
+- **Hasil verifikasi**: kualitas, hasil kode, dan keputusan speaker ditampilkan terpisah. `saved` menampilkan *Kehadiran tersimpan* dan `already_recorded` menampilkan *Kehadiran sudah tercatat*.
 - **Akses dosen**: kode hanya dikirim lewat POST lalu input dikosongkan. Tidak ada yang disimpan di `localStorage`. Bila menerima 401, `admin.locked`, atau tombol *Kunci panel* ditekan, stream ditutup, data rekap dibuang, lalu pengguna kembali ke halaman akses.
 - **Waktu**: semua timestamp ditampilkan dalam WIB (`Asia/Jakarta`). `session_date` ditampilkan apa adanya sebagai tanggal kalender.
 - **Realtime**: pemilih mahasiswa/sesi dan rekap dosen diperbarui otomatis lewat SSE tanpa muat ulang.
 
 ## Yang perlu diuji bersama backend asli
 
-Frontend ini sudah diuji di Chrome headless terhadap server tiruan yang meniru kontrak API. Uji tersebut mencakup rekam mikrofon, unggah file, NIM duplikat, kualitas gagal, verifikasi tersimpan/sudah tercatat/ditolak, retry 503, kode admin salah, koreksi, ekspor CSV, tutup sesi, buat sesi, SSE, dan kunci panel. Uji dengan backend asli (Supabase + model) belum dilakukan. Hal yang perlu dicek di sana:
+Tes Chromium headless memakai respons API sintetis, mikrofon sintetis, dan SSE loopback. Tes browser memerlukan Playwright Python, yang terpisah dari dependency runtime frontend. Jalankan `python -m unittest discover -s frontend/tests -v` dari root repo setelah menyiapkan Chromium untuk Playwright. Atur `VOICEATTEND_TEST_CHROMIUM` bila memakai binary Chromium sistem.
+
+Uji berikut masih diperlukan dengan perangkat, proyek, dan model demo:
 
 - Format rekaman browser (WebM/Opus di Chrome, MP4 di Safari) bisa didekode FFmpeg backend. Bila tidak, gunakan *Unggah audio* dengan file WAV.
+- Pergantian kode, retry setelah hitung mundur, hasil STT dan speaker, serta riwayat di rekap. [Uji laptop](../docs/verification-testing.md#uji-frontend-di-laptop)
 - Checklist browser di [`docs/frontend-handoff.md`](../docs/frontend-handoff.md#checklist-integrasi-browser-bersama-frontend).

@@ -2,8 +2,8 @@
 // tetap di memori selama alur (docs/frontend-handoff.md: "Gunakan respons submit di memori").
 //
 // Endpoint: GET /students, GET /sessions?status=active, GET /sessions/{id}, GET /events,
-//           POST /audio/quality, POST /sessions/{id}/verifications.
-import { request, errorMessage, withRetry, IdempotentAction, issueText } from "../api.js";
+//           POST /sessions/{id}/spoken-challenges, POST /audio/quality, POST /sessions/{id}/verifications.
+import { ApiError, request, errorMessage, withRetry, IdempotentAction, issueText } from "../api.js";
 import { COURSE, ROOM } from "../config.js";
 import { connectEvents } from "../events.js";
 import { ClipRecorder, drawWave, formatClock } from "../recorder.js";
@@ -22,10 +22,28 @@ const state = {
   student: null, // {id, nim, name}
   sessions: [],
   session: null, // Session
+  challenge: null,
+  submission: null,
   result: null,
 };
-const action = new IdempotentAction();
-let submitting = false;
+const issueAction = new IdempotentAction();
+const submitAction = new IdempotentAction();
+const DIGITS_ID = ["nol", "satu", "dua", "tiga", "empat", "lima", "enam", "tujuh", "delapan", "sembilan"];
+let choiceVersion = 0;
+let issuing = false;
+let challengeTimer;
+
+function clearAttempt() {
+  choiceVersion++;
+  clearInterval(challengeTimer);
+  state.challenge = null;
+  state.submission = null;
+  state.result = null;
+  issueAction.reset();
+  submitAction.reset();
+  setBusy(submitBtn, false);
+  rec.reset();
+}
 
 // ---------------------------------------------------------------- langkah
 function goStep(step) {
@@ -42,6 +60,7 @@ const list = $("#student-list");
 const select = $("#session-select");
 const toRecord = $("#to-record");
 let studentReq = 0;
+let sessionReq = 0;
 let activeIndex = -1;
 
 async function loadStudents({ append = false } = {}) {
@@ -79,6 +98,10 @@ function openList(open) {
 }
 
 function chooseStudent(s) {
+  if (state.student?.id !== s?.id) {
+    clearAttempt();
+    setAlert($("#s1-alert"), "");
+  }
   state.student = s;
   input.value = s ? `${s.name} — ${s.nim}` : "";
   openList(false);
@@ -89,18 +112,21 @@ input.addEventListener("focus", () => {
   openList(true);
   if (!state.students.length) loadStudents();
 });
-input.addEventListener(
-  "input",
-  debounce(() => {
-    // Pilihan sudah dibuat sebelum debounce berjalan: jangan dihapus.
-    if (state.student && input.value === `${state.student.name} — ${state.student.nim}`) return;
+const searchStudents = debounce(() => {
+  if (!state.student && state.step === 1) loadStudents();
+}, 250);
+input.addEventListener("input", () => {
+  if (state.student && input.value !== `${state.student.name} — ${state.student.nim}`) {
     state.student = null;
-    state.studentQuery = input.value.trim();
-    openList(true);
-    loadStudents();
-    updateStep1();
-  }, 250),
-);
+    clearAttempt();
+    setAlert($("#s1-alert"), "");
+  }
+  studentReq++;
+  state.studentQuery = input.value.trim();
+  openList(true);
+  searchStudents();
+  updateStep1();
+});
 input.addEventListener("keydown", (e) => {
   const opts = [...list.querySelectorAll('[role="option"]')];
   if (e.key === "ArrowDown" || e.key === "ArrowUp") {
@@ -128,20 +154,21 @@ list.addEventListener("click", (e) => {
 input.addEventListener("blur", () => setTimeout(() => openList(false), 100));
 
 async function loadSessions() {
+  const id = ++sessionReq;
   try {
     const data = await request("/sessions?status=active&limit=50");
+    if (id !== sessionReq || state.step !== 1) return;
     state.sessions = data.items;
-    const stillThere = state.session && state.sessions.find((s) => s.id === state.session.id);
-    if (state.session && !stillThere) {
-      // Sesi yang dipilih sudah tidak dibuka.
-      state.session = null;
+    const selected = state.session;
+    const stillThere = selected && state.sessions.find((s) => s.id === selected.id);
+    state.session = stillThere || (state.sessions.length === 1 ? state.sessions[0] : null);
+    if (selected && !stillThere) {
+      clearAttempt();
       setAlert($("#s1-alert"), "Sesi yang Anda pilih sudah ditutup atau berubah. Silakan pilih sesi lagi.", "warn");
-    } else if (stillThere) {
-      state.session = stillThere;
     }
-    if (!state.session && state.sessions.length === 1) state.session = state.sessions[0];
     renderSessions();
   } catch (err) {
+    if (id !== sessionReq || state.step !== 1) return;
     select.innerHTML = `<option value="">Gagal memuat sesi</option>`;
     setAlert($("#s1-alert"), `Daftar sesi gagal dimuat. ${errorMessage(err)}`, "error", '<button type="button" class="btn btn-sm" id="retry-sessions">Coba lagi</button>');
     $("#retry-sessions")?.addEventListener("click", () => {
@@ -179,6 +206,7 @@ function renderSessionInfo() {
 }
 
 select.addEventListener("change", () => {
+  if (state.session?.id !== select.value) clearAttempt();
   state.session = state.sessions.find((s) => s.id === select.value) || null;
   setAlert($("#s1-alert"), "");
   renderSessions();
@@ -186,29 +214,76 @@ select.addEventListener("change", () => {
 });
 
 function updateStep1() {
-  toRecord.disabled = !(state.student && state.session && state.session.status === "active");
+  toRecord.disabled = issuing || !(state.student && state.session?.status === "active");
 }
 
-toRecord.addEventListener("click", async () => {
-  setBusy(toRecord, true, "Memeriksa sesi…");
+toRecord.addEventListener("click", issueChallenge);
+
+function sessionUnavailable(message) {
+  clearAttempt();
+  state.session = null;
+  goStep(1);
+  setAlert($("#s1-alert"), message, "warn");
+  loadSessions();
+}
+
+async function issueChallenge() {
+  if (issuing || !state.student || state.session?.status !== "active" || state.submission) return;
+  const { id: sessionId } = state.session;
+  const json = { student_id: state.student.id };
+  const version = choiceVersion;
+  const key = issueAction.keyFor(`${sessionId}|${json.student_id}`);
+  const alert = $(`#s${state.step}-alert`);
+  const button = state.step === 1 ? toRecord : $("#new-challenge");
+  issuing = true;
+  setBusy(button, true, "Meminta kode…");
+  setAlert(alert, "Meminta kode dari server…", "info");
+  renderRecorder();
+
   try {
-    // Pastikan sesi masih dibuka sebelum merekam.
-    const data = await request(`/sessions/${state.session.id}`);
-    state.session = data.session;
-    if (data.session.status !== "active") {
-      setAlert($("#s1-alert"), "Sesi ini sudah tidak dibuka. Pilih sesi lain.", "warn");
-      await loadSessions();
-      return;
+    const issued = await withRetry(() => version === choiceVersion ? request(`/sessions/${sessionId}/spoken-challenges`, {
+      method: "POST", json, key, signal: AbortSignal.timeout(12_000),
+    }) : null, {
+      onWait: () => {
+        if (version === choiceVersion) setAlert(alert, "Kode belum diterima. Mencoba lagi dengan permintaan yang sama…", "info");
+      },
+    });
+    if (version !== choiceVersion) return;
+    if (!issued?.challenge_id || !/^[0-9]{6}$/.test(issued.code) || typeof issued.code !== "string") {
+      throw new Error("Invalid challenge response");
     }
+
+    // Replay carries the original timestamp, so sample PostgreSQL's clock again.
+    const sampledAt = performance.now();
+    const snapshot = await request(`/sessions/${sessionId}`, { signal: AbortSignal.timeout(12_000) });
+    if (version !== choiceVersion) return;
+    if (snapshot.session.status !== "active") return sessionUnavailable("Sesi sudah ditutup. Pilih sesi yang sedang dibuka.");
+    const now = Math.max(Date.parse(issued.server_now), Date.parse(snapshot.server_now));
+    const end = Math.min(Date.parse(issued.expires_at), Date.parse(snapshot.session.effective_end));
+    if (!Number.isFinite(end - now)) throw new Error("Invalid challenge time");
+    state.session = snapshot.session;
+    state.challenge = { id: issued.challenge_id, code: issued.code, deadline: sampledAt + end - now };
+    setAlert(alert, "");
     goStep(2);
+    clearInterval(challengeTimer);
+    challengeTimer = setInterval(tickChallenge, 250);
   } catch (err) {
-    setAlert($("#s1-alert"), errorMessage(err), "error");
-    if (err.code === "SESSION_NOT_FOUND") loadSessions();
+    if (version !== choiceVersion) return;
+    if (["SESSION_NOT_ACTIVE", "SESSION_NOT_FOUND"].includes(err.code)) return sessionUnavailable(errorMessage(err));
+    if (err.code === "STUDENT_NOT_FOUND") {
+      chooseStudent(null);
+      goStep(1);
+      return setAlert($("#s1-alert"), errorMessage(err), "error");
+    }
+    if (["IDEMPOTENCY_KEY_EXPIRED", "IDEMPOTENCY_KEY_REUSED"].includes(err.code)) issueAction.reset();
+    setAlert(alert, `Kode belum tersedia. ${errorMessage(err)}`, "error");
   } finally {
-    setBusy(toRecord, false);
+    issuing = false;
+    setBusy(button, false);
     updateStep1();
+    renderRecorder();
   }
-});
+}
 
 // ================================================================ LANGKAH 2
 const rec = new ClipRecorder({ name: "absensi", onChange: () => renderRecorder() });
@@ -217,6 +292,52 @@ const playBtn = $("#play-btn");
 const fileInput = $("#file-input");
 const submitBtn = $("#submit");
 const wave = $("#wave");
+const countdown = $("#challenge-time");
+const newChallenge = $("#new-challenge");
+
+function remainingMs() {
+  return state.challenge ? Math.max(0, state.challenge.deadline - performance.now()) : 0;
+}
+
+function tickChallenge() {
+  if (state.step !== 2) return;
+  if (!remainingMs()) {
+    clearInterval(challengeTimer);
+    renderRecorder();
+  } else {
+    renderCountdown();
+  }
+}
+
+function renderCountdown() {
+  const remaining = remainingMs();
+  const text = remaining > 0
+    ? `Batas kirim ${formatClock(Math.ceil(remaining / 1000) * 1000)}`
+    : state.submission
+      ? "Batas kirim habis. Verifikasi yang sudah dikirim masih dapat selesai."
+      : state.challenge ? "Waktu kirim habis. Minta kode baru untuk melanjutkan." : "";
+  if (countdown.textContent !== text) countdown.textContent = text;
+}
+
+async function refetchRecordingSession() {
+  const challenge = state.challenge;
+  if (!challenge) return;
+  const sampledAt = performance.now();
+  try {
+    const { session, server_now: now } = await request(`/sessions/${state.session.id}`, { signal: AbortSignal.timeout(12_000) });
+    if (challenge !== state.challenge || state.step !== 2) return;
+    if (session.status !== "active") {
+      challenge.deadline = 0;
+      if (!state.submission) return sessionUnavailable("Sesi sudah ditutup. Pilih sesi yang sedang dibuka.");
+    } else {
+      const endAt = sampledAt + Date.parse(session.effective_end) - Date.parse(now);
+      if (Number.isFinite(endAt)) challenge.deadline = Math.min(challenge.deadline, endAt);
+    }
+    tickChallenge();
+  } catch {
+    // Countdown remains an estimate. Admission and retries use the server decision.
+  }
+}
 
 function renderStep2() {
   const s = state.session;
@@ -239,24 +360,37 @@ function renderStep2() {
 }
 
 function renderRecorder() {
+  if (state.step !== 2) return;
+  const challenge = state.challenge;
+  $("#challenge-code").textContent = challenge?.code || "…";
+  $("#challenge-reading").textContent = challenge ? [...challenge.code].map((digit) => DIGITS_ID[digit]).join(" · ") : "";
+  renderCountdown();
+
   const recording = rec.phase === "recording";
+  const beforeDeadline = remainingMs() > 0;
+  const frozen = issuing || Boolean(state.submission);
   recBtn.className = recording ? "btn btn-danger-outline" : rec.hasClip ? "btn" : "btn btn-primary";
   recBtn.innerHTML = recording
     ? `${icon("stop", 16)}<span>Berhenti</span>`
     : rec.hasClip
       ? `${icon("redo", 18)}<span>Rekam ulang</span>`
       : `<span class="rec-dot"></span><span>Mulai rekam</span>`;
-  recBtn.disabled = submitting;
+  recBtn.disabled = !recording && (frozen || rec.starting || !beforeDeadline);
   playBtn.innerHTML = `${icon(rec.playing ? "pause" : "play", 18)}<span>${rec.playing ? "Jeda" : "Putar ulang"}</span>`;
-  playBtn.disabled = !rec.hasClip || recording || submitting;
-  fileInput.disabled = recording || submitting;
-  $("#upload-label").setAttribute("aria-disabled", String(recording || submitting));
+  playBtn.disabled = !rec.hasClip || recording || state.submission?.inFlight;
+  fileInput.disabled = recording || rec.starting || frozen || !beforeDeadline || rec.hasClip;
+  $("#upload-label").setAttribute("aria-disabled", String(fileInput.disabled));
+  newChallenge.hidden = Boolean(state.submission) || (!issuing && beforeDeadline && !rec.hasClip) || recording || rec.starting;
+  newChallenge.disabled = issuing;
 
   $("#clock").textContent = formatClock(recording ? rec.elapsedMs : rec.durationMs);
   if (recording) drawWave(wave, rec.liveLevels, { live: true, color: "#B42318" });
   else drawWave(wave, rec.peaks, { progress: rec.playing ? rec.playProgress : null });
 
-  submitBtn.disabled = !rec.accepted || submitting;
+  submitBtn.disabled = state.submission ? state.submission.inFlight : !rec.accepted || issuing || !beforeDeadline;
+  if (!state.submission?.inFlight) {
+    submitBtn.querySelector("span").textContent = state.submission ? "Kirim ulang" : "Kirim untuk verifikasi";
+  }
   renderCheckPanel();
 }
 
@@ -277,7 +411,7 @@ function renderCheckPanel() {
       break;
     case "accepted":
       panel.innerHTML =
-        big("ok", icon("check", 40, 2.75), "Rekaman diterima", "Rekaman siap dikirim untuk verifikasi.") +
+        big("ok", icon("check", 40, 2.75), "Kualitas audio lolos", "Kode dan kecocokan suara diperiksa setelah pengiriman.") +
         `<ul class="check-list" style="margin-top:20px">
           <li><span class="tick ok">${icon("check", 13, 3)}</span>Durasi sesuai (${formatClock(rec.durationMs)})</li>
           <li><span class="tick ok">${icon("check", 13, 3)}</span>Volume dan kejelasan suara cukup</li>
@@ -297,15 +431,28 @@ function renderCheckPanel() {
   }
 }
 
-recBtn.addEventListener("click", () => (rec.phase === "recording" ? rec.stop() : rec.start()));
+function beginAnotherChallenge() {
+  if (issuing || state.submission || rec.phase === "recording" || rec.starting) return;
+  if (state.challenge || state.result) clearAttempt();
+  if (state.step !== 2) goStep(2);
+  issueChallenge();
+}
+
+newChallenge.addEventListener("click", beginAnotherChallenge);
+recBtn.addEventListener("click", () => {
+  if (rec.phase === "recording") return rec.stop();
+  if (!remainingMs() || state.submission || issuing) return;
+  return rec.hasClip ? beginAnotherChallenge() : rec.start();
+});
 playBtn.addEventListener("click", () => rec.togglePlay());
 fileInput.addEventListener("change", () => {
   const f = fileInput.files?.[0];
-  if (f) rec.setClip(f);
+  if (f && !fileInput.disabled && remainingMs()) rec.setClip(f);
   fileInput.value = "";
 });
 $("#back-1").addEventListener("click", () => {
-  rec.reset();
+  if (state.submission && !window.confirm("Hasil belum terkonfirmasi dan permintaan masih bisa selesai. Tinggalkan rekaman dan opsi kirim ulang?")) return;
+  clearAttempt();
   goStep(1);
   loadSessions();
 });
@@ -314,70 +461,72 @@ window.addEventListener("resize", () => state.step === 2 && renderRecorder());
 submitBtn.addEventListener("click", submitVerification);
 
 async function submitVerification() {
-  if (!rec.accepted || submitting) return;
-  const s = state.session;
-  const st = state.student;
-  // Key sama untuk retry klip yang sama; klip baru → key baru.
-  const key = action.keyFor(`${s.id}|${st.id}|${rec.clipId}`);
-  const body = new FormData();
-  body.set("student_id", st.id);
-  body.set("audio", rec.clip, rec.clip.name);
-  submitting = true;
+  if (state.step !== 2 || state.submission?.inFlight || issuing) return;
+  if (!state.submission) {
+    if (!rec.accepted || !remainingMs()) return tickChallenge();
+    const session = state.session.id;
+    const student = state.student.id;
+    const challenge = state.challenge.id;
+    const key = submitAction.keyFor(`${session}|${student}|${challenge}|${rec.clipId}`);
+    const form = new FormData();
+    form.set("student_id", student);
+    form.set("challenge_id", challenge);
+    form.set("audio", rec.clip, rec.clip.name);
+    state.submission = { path: `/sessions/${session}/verifications`, key, form };
+  }
+  const operation = state.submission;
+  operation.inFlight = true;
   setBusy(submitBtn, true, "Memverifikasi suara…");
   renderRecorder();
   setAlert($("#s2-alert"), "");
   try {
-    const data = await withRetry(() => request(`/sessions/${s.id}/verifications`, { method: "POST", form: body, key }), {
-      onWait: (ms) => setAlert($("#s2-alert"), `Server sibuk, mencoba lagi dalam ${Math.ceil(ms / 1000)} detik…`, "info"),
+    const data = await withRetry(() => state.submission === operation ? request(operation.path, {
+      method: "POST", form: operation.form, key: operation.key, signal: AbortSignal.timeout(90_000),
+    }) : null, {
+      onWait: (ms) => {
+        if (state.submission === operation) setAlert($("#s2-alert"), `Hasil belum terkonfirmasi. Mencoba lagi dalam ${Math.ceil(ms / 1000)} detik…`, "info");
+      },
     });
+    if (state.submission !== operation) return;
+    if (typeof data?.quality?.accepted !== "boolean" || !["saved", "already_recorded", "not_recorded"].includes(data.attendance_state)) {
+      throw new ApiError({ status: 0, code: "INVALID_RESPONSE", message: "Respons verifikasi belum dapat dibaca." });
+    }
+    clearAttempt();
     state.result = data;
     setAlert($("#s2-alert"), "");
     showResult();
   } catch (err) {
-    handleVerifyError(err);
+    if (state.submission === operation) handleVerifyError(err);
   } finally {
-    submitting = false;
-    setBusy(submitBtn, false);
-    renderRecorder();
+    operation.inFlight = false;
+    if (!state.submission || state.submission === operation) {
+      setBusy(submitBtn, false);
+      renderRecorder();
+    }
   }
 }
 
 function handleVerifyError(err) {
   const code = err?.code;
+  if (err?.retryable || err?.status >= 500) {
+    return setAlert(
+      $("#s2-alert"),
+      `${errorMessage(err)} Kehadiran belum terkonfirmasi. Gunakan Kirim ulang untuk mengirim rekaman yang sama.`,
+      "warn",
+    );
+  }
+  clearAttempt();
   if (code === "SESSION_NOT_ACTIVE" || code === "SESSION_NOT_FOUND") {
-    rec.reset();
-    state.session = null;
-    goStep(1);
-    loadSessions();
-    return setAlert($("#s1-alert"), "Sesi sudah ditutup sebelum rekaman diterima. Pilih sesi yang sedang dibuka.", "warn");
+    return sessionUnavailable("Sesi sudah ditutup sebelum rekaman diterima. Pilih sesi yang sedang dibuka.");
   }
   if (code === "STUDENT_NOT_FOUND") {
-    rec.reset();
     chooseStudent(null);
     goStep(1);
     return setAlert($("#s1-alert"), errorMessage(err), "error");
   }
-  if (code === "AUDIO_UNREADABLE" || code === "AUDIO_FORMAT_UNSUPPORTED" || code === "AUDIO_TOO_LARGE") {
-    rec.phase = "error";
-    rec.error = errorMessage(err);
-    rec.errorRetryable = false;
-    renderRecorder();
-    return setAlert($("#s2-alert"), errorMessage(err), "error");
-  }
-  if (err?.retryable) {
-    // Belum terkonfirmasi: jangan tampilkan hadir. Klip & key dipertahankan untuk kirim ulang.
-    return setAlert(
-      $("#s2-alert"),
-      `${errorMessage(err)} Kehadiran belum dapat dipastikan tersimpan.`,
-      "warn",
-      '<button type="button" class="btn btn-sm btn-primary" id="resend">Kirim ulang</button>',
-    );
-  }
-  setAlert($("#s2-alert"), errorMessage(err), "error");
+  const next = code === "IDEMPOTENCY_KEY_EXPIRED" ? " Periksa kehadiran bersama dosen sebelum memulai percobaan baru." : " Minta kode baru dan rekam kembali.";
+  setAlert($("#s2-alert"), errorMessage(err) + next, "warn");
 }
-document.addEventListener("click", (e) => {
-  if (e.target.closest("#resend")) submitVerification();
-});
 
 // ================================================================ LANGKAH 3
 function showResult() {
@@ -413,6 +562,15 @@ function showResult() {
     badge = `<span class="badge badge-info">SUDAH TERCATAT</span>`;
     text = "Catatan kehadiran Anda untuk sesi ini sudah ada sebelumnya. Status akhir dapat dilihat oleh dosen.";
     actions = home + next;
+  } else if (r.code_check === "mismatch" || r.code_check === "unreadable") {
+    const mismatch = r.code_check === "mismatch";
+    tone = ["warn", "alert"];
+    title = mismatch ? "Kode tidak cocok" : "Kode tidak terbaca";
+    badge = `<span class="badge badge-warn">BELUM TERCATAT</span>`;
+    text = mismatch
+      ? "Kode dari rekaman berbeda. Minta kode baru, lalu baca tiap digit sesuai yang tampil."
+      : "Enam digit belum terbaca dengan jelas. Minta kode baru dan rekam kembali.";
+    actions = retry + next;
   } else if (r.model_result === "ULANGI") {
     tone = ["warn", "alert"];
     title = "Verifikasi perlu diulang";
@@ -451,16 +609,8 @@ function showResult() {
   goStep(3);
 
   $("#next-person")?.addEventListener("click", nextPerson);
-  $("#retry-record")?.addEventListener("click", () => {
-    rec.reset();
-    action.reset();
-    state.result = null;
-    goStep(2);
-  });
+  $("#retry-record")?.addEventListener("click", beginAnotherChallenge);
   $("#change-id")?.addEventListener("click", () => {
-    rec.reset();
-    action.reset();
-    state.result = null;
     chooseStudent(null);
     goStep(1);
   });
@@ -468,9 +618,6 @@ function showResult() {
 
 /** Absen peserta berikutnya: kosongkan identitas, klip, dan hasil sebelumnya. */
 function nextPerson() {
-  rec.reset();
-  action.reset();
-  state.result = null;
   state.studentQuery = "";
   chooseStudent(null);
   setAlert($("#s1-alert"), "");
@@ -489,6 +636,7 @@ connectEvents({
   admin: false,
   refetch: (kinds) => {
     if (kinds.has("sessions") && state.step === 1) loadSessions();
+    if (kinds.has("sessions") && state.step === 2) refetchRecordingSession();
     if (kinds.has("students") && state.step === 1) loadStudents();
   },
 });

@@ -1,31 +1,43 @@
 # Uji verifikasi suara di Windows CMD
 
-Sesuaikan contoh path checkout Windows `C:\proyek\aol-deeplearning` dengan lokasi aktual.
+Contoh memakai checkout `C:\Users\Nathania\Downloads\aol-deeplearning-transfer`.
 
-Uji ini **membuat sesi dan mencatat percobaan yang tetap tersimpan di Supabase**. Jika model menerima klaim dan database menyimpan hasilnya, catatan kehadiran juga tetap tersimpan. Gunakan proyek dan profil mahasiswa uji yang Anda berwenang gunakan. Siapkan dua klip baru dari mahasiswa yang profilnya dipilih. Rekam untuk uji ini dan jangan gunakan salah satu dari tiga klip pendaftaran. Simpan klip di luar checkout. Untuk uji suara berbeda, gunakan rekaman baru dari orang lain hanya dengan persetujuannya.
+Uji ini **membuat sesi dan mencatat challenge serta percobaan yang tetap tersimpan di Supabase**. Kehadiran baru juga tetap tersimpan jika semua pemeriksaan lolos dan database berhasil menyimpannya. Gunakan proyek, profil, dan pembicara uji yang Anda berwenang gunakan. Rekam klip baru setelah setiap kode muncul, digit per digit. Simpan klip di luar checkout. Untuk uji suara berbeda, minta persetujuan orang tersebut dahulu.
 
 ## Jalankan backend
 
-Gunakan Windows Command Prompt (CMD) dari `C:\proyek\aol-deeplearning`. Gunakan `.venv`, FFmpeg, dan cache model yang sudah tersedia. Pertahankan pengaturan PostgreSQL, Storage, dan `ADMIN_CODE` di `backend\.env`. Uji memakai database, bucket, skema, dan profil suara yang sudah terpasang.
+Gunakan Windows Command Prompt (CMD) setelah checkout memuat perubahan tahap ini. Siapkan [migration tambahan, dependency dan bobot terverifikasi](spoken-challenge-migration.md). Pertahankan `.venv`, FFmpeg, profil dan cache ECAPA, serta pengaturan PostgreSQL, Storage, dan `ADMIN_CODE` di `backend\.env`.
 
 ```bat
-cd /d C:\proyek\aol-deeplearning
-git pull --ff-only origin feat/voiceattend-backend
+cd /d C:\Users\Nathania\Downloads\aol-deeplearning-transfer
 where ffmpeg
 ffmpeg -version
 set "MODEL_DEVICE=cuda:0"
+set "STT_DEVICE=cuda:0"
+set "STT_CACHE_DIR=%LOCALAPPDATA%\VoiceAttend\whisper-small"
 .venv\Scripts\python.exe backend\run_local.py
 ```
 
-Di CMD kedua, lanjutkan setelah ketiga status pada readiness menunjukkan `ready`.
+Di CMD kedua, lanjutkan setelah `database`, `storage`, `model`, dan `stt` menunjukkan `ready`. Gunakan `STT_DEVICE=cpu` jika kartu GPU tidak cukup untuk kedua model. Tekan Ctrl+C pada server lama sebelum mengganti perangkat atau PATH.
 
 ```bat
 curl.exe --noproxy "*" -sS http://127.0.0.1:8000/api/v1/health
 ```
 
+## Uji frontend di laptop
+
+Ikuti [urutan cutover lokal](frontend-handoff.md#cutover-lokal-spoken-challenge) sebelum membuka frontend. Di browser, buka `http://127.0.0.1:5173/absen.html` setelah backend siap.
+
+1. Pilih profil demo dan sesi aktif. Tekan **Lanjut ke rekaman**, lalu pastikan kode, ejaan digit, dan hitung mundur tampil. Ucapkan “Saya hadir. Kode saya …” dengan membaca digit satu per satu. Uji mikrofon dan, bila perlu, unggah file lokal yang menyebut kode aktif. Unggahan tidak memastikan kapan klip direkam.
+2. Tunggu hasil kualitas lalu kirim. Catat `saved` atau `already_recorded` sesuai hasil aktual. Pada aksi lain, coba digit salah dan klip tanpa kode yang terbaca. Kegagalan kode tampil terpisah dari keputusan speaker. Percobaan baru meminta kode dan rekaman baru.
+3. Uji batas waktu sebelum pengiriman serta perubahan sesi saat permintaan sudah terkirim. Bila jaringan gagal dan hasil belum terkonfirmasi, gunakan **Kirim ulang** tanpa mengganti rekaman. Cek riwayat di panel dosen dan pastikan retry tidak membuat percobaan atau kehadiran ganda. Jika harus meninggalkan halaman saat hasil belum pasti, rekonsiliasi di rekap sebelum mencoba lagi.
+4. Buka detail percobaan lama dan baru, lalu cek bahwa status kehadiran, hasil kode, dan keputusan speaker tampil terpisah. Ulangi regresi daftar suara, penguncian panel, ekspor CSV, dan pembaruan SSE di dua tab.
+
+Whisper small beam5 dipilih untuk demo berdasarkan eksplorasi 16/18 klip kode terbaca persis dari tiga pembicara. Hasil ini tidak mengukur akurasi umum atau membuktikan liveness. [Bukti eksperimen](spoken-challenge-design.md#hasil-eksplorasi-dan-batas-demo)
+
 ## Buat sesi dan kirim verifikasi
 
-Simpan skrip berikut sebagai `%TEMP%\voiceattend-verification-demo.py` melalui Notepad dengan tipe **All Files**. Skrip membaca `ADMIN_CODE` melalui `Settings.load()` dan menyimpan cookie di memori. Client mengirim `Origin: http://127.0.0.1:8000` agar mutasi admin lolos pemeriksaan origin. Header `Origin` memakai skema, host, dan port saja. Path `/api/v1` tetap ada pada URL API. Kode dan cookie tidak ditampilkan. Pilih profil yang sudah terdaftar dengan memasukkan NIM uji. Skrip mencari NIM secara lokal dari hasil `GET /api/v1/students` dan hanya mengirim `student_id` saat verifikasi. Masukkan path rekaman baru ketika diminta. Skrip memakai label multipart yang tetap, tanpa mengirim path atau nama file asli.
+Simpan skrip berikut sebagai `%TEMP%\voiceattend-verification-demo.py` melalui Notepad dengan tipe **All Files**. Skrip membaca `ADMIN_CODE` lewat `Settings.load()`, menyimpan cookie di memori, dan mengirim `Origin: http://127.0.0.1:8000`. Skrip hanya menampilkan kode challenge yang harus dibaca saat merekam. Kode admin, cookie, NIM, dan path file tidak dimasukkan ke output hasil. Masukkan NIM uji untuk memilih profil yang sudah terdaftar. Skrip mengunggah audio dengan label multipart tetap. Rekaman dan pengiriman pertama harus selesai dalam dua menit atau sebelum sesi tutup, mana yang lebih dahulu.
 
 ```bat
 notepad "%TEMP%\voiceattend-verification-demo.py"
@@ -106,10 +118,23 @@ def create_session(client):
     return result.json()["data"]["session"]
 
 
-def submit(client, session, student, clip, replay=False):
+def submit(client, session, student, label, replay=False):
+    base = f"/sessions/{session['id']}"
+    issue_headers = {"Idempotency-Key": str(uuid4())}
+    issued = send_with_retry(lambda: client.post(
+        f"{base}/spoken-challenges", json={"student_id": student["id"]}, headers=issue_headers,
+    ), "Terbitkan challenge")
+    if issued is None:
+        return False
+    if issued.status_code != 201:
+        print("Galat penerbitan", issued.json().get("error", {}).get("error_code"))
+        return False
+    challenge = issued.json()["data"]
+    print("Baca digit satu per satu", challenge["code"], "batas UTC", challenge["expires_at"], flush=True)
+    clip = read_clip(label)
     headers = {"Idempotency-Key": str(uuid4())}
-    path = f"/sessions/{session['id']}/verifications"
-    fields = {"student_id": student["id"]}
+    path = f"{base}/verifications"
+    fields = {"student_id": student["id"], "challenge_id": challenge["challenge_id"]}
     files = {"audio": clip}
 
     def send():
@@ -125,6 +150,7 @@ def submit(client, session, student, clip, replay=False):
 
     data = payload["data"]
     print("Kualitas audio", data["quality"]["accepted"], "isu", data["quality"]["issues"])
+    print("Hasil kode", data["code_check"])
     print("Keputusan model", data["model_result"])
     print("Penyimpanan kehadiran", data["attendance_state"])
     if replay:
@@ -159,10 +185,6 @@ with httpx.Client(
     if student is None:
         raise SystemExit("Profil uji tidak ditemukan.")
 
-    same_speaker = read_clip("Path rekaman baru dari pembicara yang sama: ")
-    new_attempt = read_clip("Path klip baru lain dari mahasiswa yang sama: ")
-    test_other = input("Ketik YA jika ingin menguji rekaman orang lain yang sudah setuju: ").strip()
-    different_speaker = read_clip("Path rekaman baru dari pembicara berbeda: ") if test_other == "YA" else None
     code = Settings.load().admin_code
     if not code:
         raise SystemExit("ADMIN_CODE belum dikonfigurasi.")
@@ -189,12 +211,13 @@ with httpx.Client(
                 raise SystemExit("Sesi sudah ditutup.")
             sleep(1)
 
-        if submit(client, session, student, same_speaker, replay=True):
-            print("Percobaan baru dengan key baru")
-            completed = submit(client, session, student, new_attempt)
-            if completed and different_speaker is not None:
-                print("Uji pembicara berbeda")
-                submit(client, session, student, different_speaker)
+        if submit(client, session, student, "Path rekaman kode yang baru dibaca mahasiswa: ", replay=True):
+            if input("Ketik YA untuk percobaan kedua dengan challenge baru: ").strip() == "YA":
+                if input("Ketik BEDA untuk pembicara berbeda yang sudah setuju: ").strip() == "BEDA":
+                    label = "Path rekaman kode yang baru dibaca pembicara berbeda: "
+                else:
+                    label = "Path rekaman kode yang baru dibaca mahasiswa: "
+                submit(client, session, student, label)
     finally:
         try:
             if session is not None:
@@ -206,13 +229,13 @@ with httpx.Client(
 Dari root checkout di CMD kedua, jalankan skrip dengan Python yang sama seperti server.
 
 ```bat
-cd /d C:\proyek\aol-deeplearning
+cd /d C:\Users\Nathania\Downloads\aol-deeplearning-transfer
 pushd backend
 ..\.venv\Scripts\python.exe -c "import runpy,sys; runpy.run_path(sys.argv[1],run_name='__main__')" "%TEMP%\voiceattend-verification-demo.py"
 popd
 ```
 
-Perhatikan hasil kualitas, keputusan model, dan status kehadiran secara terpisah. Klip terbaca tetapi gagal kualitas dapat menghasilkan HTTP 200 dengan `model_result=null` dan `not_recorded`. Keputusan `HADIR` hanya mengonfirmasi penyimpanan baru bila `attendance_state=saved`. `already_recorded` mempertahankan catatan lama, termasuk koreksi manual. Replay yang sama menghasilkan respons identik. Untuk timeout, HTTP 503, atau `REQUEST_IN_PROGRESS`, hasil belum terkonfirmasi. Pilihan `YA` mengirim ulang key dan payload yang masih di memori. Jika memilih berhenti pada submit atau replay pertama, skrip tidak menjalankan percobaan berikutnya. Jangan jalankan ulang sebagai aksi baru untuk mengejar hasil yang belum terkonfirmasi. Jika proses berakhir, cek status sesi dan rekonsiliasi hasil sebelum mencoba lagi. Rekaman baru adalah percobaan baru dan memakai key baru.
+Periksa kualitas, `code_check`, keputusan speaker, dan status penyimpanan secara terpisah. Coba ucapkan satu digit yang salah atau baca kode dengan angka tambahan pada percobaan baru untuk melihat hasil aktual `mismatch` atau `unreadable`. Kedua nilai menghasilkan `model_result=null` dan `not_recorded`. Rekaman yang cocok bisa tetap ditolak speaker. `saved` mengonfirmasi catatan baru, dan `already_recorded` mempertahankan catatan lama, termasuk koreksi manual. Retry “YA” mengirim ulang payload dan key yang sama, termasuk `challenge_id` dan byte audio yang masih di memori. Gunakan itu bila timeout, HTTP 503, atau `REQUEST_IN_PROGRESS`. Bila berhenti sebelum hasil terkonfirmasi, cek data di panel. Setelah penolakan terminal, tindakan baru memakai challenge, rekaman, dan key baru. Coba tunggu hingga hitung mundur habis sebelum submit pada sesi yang masih aktif untuk memeriksa `CHALLENGE_EXPIRED`.
 
 Hasil uji pembicara yang sama maupun berbeda baru diketahui setelah diukur. Uji ini tidak mengukur akurasi speaker verification. Respons publik tidak menyediakan similarity, threshold, atau margin. Skrip menampilkan hasil yang benar-benar dikembalikan, termasuk `ULANGI` atau `TOLAK` jika muncul.
 
@@ -220,7 +243,7 @@ Skrip mencoba menutup sesi yang berhasil dibuat, lalu mengunci panel. Jika penut
 
 ## Hasil uji manual yang dilaporkan pengguna
 
-Pengguna menguji di Windows dengan RTX 5050, CUDA, dan Supabase remote. Pada percobaan awal, skrip tanpa header `Origin` mendapat HTTP 403 dari `POST /admin/access`. Pengguna menambahkan origin loopback yang benar dan melaporkan hasil berikut.
+Sebelum tahap spoken challenge, pengguna menguji verifikasi speaker-only di Windows dengan RTX 5050, CUDA, dan Supabase remote. Saat skrip tanpa header `Origin` mendapat HTTP 403, pengguna menambahkan origin loopback yang benar dan melaporkan hasil berikut. Tabel ini merupakan riwayat uji alur lama.
 
 | Langkah | Hasil aktual |
 | --- | --- |

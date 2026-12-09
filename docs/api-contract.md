@@ -19,7 +19,7 @@ Dokumen ini adalah acuan integrasi untuk perilaku FastAPI yang tersedia. Base UR
 | `Quality` | `accepted` (boolean), `duration_ms` (integer), `issues` (array kode `DURATION_OUT_OF_RANGE`, `VOLUME_TOO_LOW`, `CLIPPING`, `SPEECH_TOO_SHORT`, atau `DYNAMIC_RANGE_LOW`; kosong saat diterima). |
 | `Attendance` | `status` (`HADIR`, `TIDAK_HADIR`, atau status turunan `BELUM_HADIR`), `recorded_at` (waktu pertama catatan dibuat, atau null), `source` (`voice`, `manual`, atau null). `BELUM_HADIR` berarti belum ada catatan, dengan waktu dan sumber null. |
 | `ReportRow` | `student` (`StudentChoice`), `attendance` (`Attendance`). |
-| `Attempt` | `id` (UUID), `submitted_at` (timestamp), `finished_at` (timestamp atau null), `state` (`pending`, `quality_rejected`, `decided`, `failed`), `quality_passed` (boolean atau null), `model_result` (`HADIR`, `ULANGI`, `TOLAK`, atau null), dan `reason_code` (string atau null). Kode alasan dapat berisi hasil evaluasi, galat pemrosesan, atau `PROCESSING_INTERRUPTED` jika pekerjaan terputus. |
+| `Attempt` | `id` (UUID), `submitted_at` (timestamp), `finished_at` (timestamp atau null), `state` (`pending`, `quality_rejected`, `challenge_rejected`, `decided`, `failed`), `quality_passed` (boolean atau null), `code_check` (`not_run`, `matched`, `mismatch`, `unreadable`, atau null untuk data lama), `model_result` (`HADIR`, `ULANGI`, `TOLAK`, atau null), dan `reason_code` (string atau null). Kode alasan mencakup `SPOKEN_CODE_MISMATCH`, `SPOKEN_CODE_UNREADABLE`, dan `PROCESSING_INTERRUPTED` jika pekerjaan terputus. |
 | `Correction` | `id` (UUID audit), `previous_status` (`HADIR`, `TIDAK_HADIR`, atau null), `new_status` (`HADIR` atau `TIDAK_HADIR`), `reason` (string), `created_at` (timestamp). |
 
 ### Akses admin, Origin, dan CORS
@@ -39,7 +39,7 @@ Dokumen ini adalah acuan integrasi untuk perilaku FastAPI yang tersedia. Base UR
 
 ### Retry dan operasi tulis
 
-- Pendaftaran, verifikasi, pembuatan sesi, penutupan sesi, dan koreksi memakai tepat satu `Idempotency-Key` berupa UUID. **400** `IDEMPOTENCY_KEY_REQUIRED` bila hilang atau `IDEMPOTENCY_KEY_INVALID` bila salah/ganda. Key berlaku per jenis operasi. Simpan key dan payload (termasuk byte audio) yang sama saat retry. Boundary multipart boleh berubah. Aksi baru, perubahan field, atau rekaman baru menggunakan key baru.
+- Pendaftaran, penerbitan challenge, verifikasi, pembuatan sesi, penutupan sesi, dan koreksi memakai tepat satu `Idempotency-Key` berupa UUID. **400** `IDEMPOTENCY_KEY_REQUIRED` bila hilang atau `IDEMPOTENCY_KEY_INVALID` bila salah/ganda. Key berlaku per jenis operasi. Simpan key dan payload (termasuk `challenge_id` dan byte audio) yang sama saat retry. Boundary multipart boleh berubah. Rekaman baru menggunakan challenge dan key baru.
 - **409** `REQUEST_IN_PROGRESS` berarti ada operasi yang masih berjalan atau reservasi belum tersedia; gunakan key yang sama dan hormati `Retry-After` bila ada. **409** `IDEMPOTENCY_KEY_REUSED` berarti key dipakai dengan payload berbeda. **409** `IDEMPOTENCY_KEY_EXPIRED` berlaku jika catatan key masih ada tetapi kadaluwarsa. Jangka replay dihitung 24 jam sejak reservasi awal. Setelah itu rekonsiliasi data sebelum membuat aksi baru.
 - Respons yang tersimpan diulang dengan status dan body sama. Snapshot di dalam replay, termasuk `server_now`, berasal dari operasi awal. Penolakan bisnis terminal yang disimpan setelah reservasi juga dapat diulang. Kegagalan validasi sebelum reservasi tidak menyimpan replay. Otorisasi admin diperiksa sebelum replay. Key admin yang masih berlaku bisa diulang setelah login kembali. Jika catatan replay berada dalam keadaan internal yang tidak konsisten, backend dapat mengembalikan **500** `INTERNAL_ERROR`.
 - Timeout jaringan atau 503 tidak selalu membuktikan transaksi gagal. Commit bisa sudah terjadi ketika klien kehilangan respons. Retry dengan key dan payload yang sama, lalu gunakan GET untuk memastikan keadaan terbaru. GET, CSV, pemeriksaan kualitas, serta buka dan kunci akses tidak memakai key. SSE tidak mempunyai replay event.
@@ -62,26 +62,27 @@ GET /api/v1/health/live
 
 ### GET /health
 
-Memeriksa readiness tanpa mutasi. Tanpa parameter, header autentikasi, atau body. Backend memeriksa identitas login serta versi migrasi PostgreSQL, metadata bucket Storage privat, dan status inisialisasi model yang sudah tercatat. Ulangi GET untuk hasil saat ini.
+Memeriksa readiness tanpa mutasi. Tanpa parameter, header autentikasi, atau body. Backend memeriksa identitas login dan migration `20261209000100`, metadata bucket Storage privat, serta status inisialisasi ECAPA dan STT. Ulangi GET untuk hasil saat ini.
 
 - Database: `ready|not_configured|unavailable|invalid_role|access_denied|migration_missing`.
 - Storage: `ready|not_configured|unavailable|bucket_missing|bucket_public`.
 - Model: `not_checked|loading|unavailable|ready`.
+- STT: `not_configured|loading|unavailable|ready`. Memerlukan konfigurasi perangkat Whisper dan `SPOKEN_CHALLENGE_KEY`.
 
 ```http
 GET /api/v1/health
 ```
 
-**200** jika database dan Storage siap, serta model siap bila dikonfigurasi.
+**200** jika database, Storage, dan STT siap, serta ECAPA siap bila dikonfigurasi. Verifikasi suara penuh juga memerlukan ECAPA siap.
 
 ```json
-{"data":{"status":"ok","details":{"database":"ready","storage":"ready","model":"not_checked"}}}
+{"data":{"status":"ok","details":{"database":"ready","storage":"ready","model":"ready","stt":"ready"}}}
 ```
 
 **503** `SERVICE_UNAVAILABLE` jika syarat readiness belum terpenuhi.
 
 ```json
-{"error":{"error_code":"SERVICE_UNAVAILABLE","message":"Kesiapan dependensi belum terkonfirmasi.","details":{"database":"ready","storage":"ready","model":"loading"}}}
+{"error":{"error_code":"SERVICE_UNAVAILABLE","message":"Kesiapan dependensi belum terkonfirmasi.","details":{"database":"ready","storage":"ready","model":"ready","stt":"loading"}}}
 ```
 
 ### POST /audio/quality
@@ -176,30 +177,49 @@ GET /api/v1/sessions/20000000-0000-4000-8000-000000000001
 
 Galat **404** `SESSION_NOT_FOUND`, **422** `VALIDATION_ERROR` untuk UUID tidak valid, **503** `SERVICE_UNAVAILABLE`, atau **500** `INTERNAL_ERROR`.
 
-### POST /sessions/{session_id}/verifications
+### POST /sessions/{session_id}/spoken-challenges
 
-Mencoba verifikasi mahasiswa pada sesi. Path `session_id` UUID, tanpa query atau autentikasi. Wajib `Idempotency-Key` dan multipart dengan `student_id` (teks UUID) serta satu file `audio`. Jam PostgreSQL menentukan waktu penerimaan setelah upload lengkap. Sesi harus aktif dan mahasiswa sudah terdaftar saat penerimaan. Percobaan yang diterima tepat waktu dapat selesai setelah sesi berakhir, termasuk ketika retry melanjutkan percobaan yang sama. Request yang belum diterima tetap perlu sesi aktif.
-
-```bash
-curl -H "Idempotency-Key: 40000000-0000-4000-8000-000000000002" -F "student_id=10000000-0000-4000-8000-000000000001" -F "audio=@contoh.wav" http://127.0.0.1:8000/api/v1/sessions/20000000-0000-4000-8000-000000000001/verifications
-```
-
-**200** untuk hasil yang difinalisasi, termasuk kualitas gagal atau model menolak.
+Menerbitkan challenge untuk peserta sesi aktif. Path `session_id` UUID, tanpa query, cookie, atau Origin wajib. Kirim `Idempotency-Key` UUID dan `Content-Type: application/json`. Gunakan `student_id` UUID dari daftar. Field tambahan ditolak.
 
 ```json
-{"data":{"attempt_id":"30000000-0000-4000-8000-000000000001","quality":{"accepted":true,"duration_ms":3600,"issues":[]},"model_result":"HADIR","attendance_state":"saved","attendance_recorded_at":"2099-04-01T01:10:10Z"}}
+{"student_id":"10000000-0000-4000-8000-000000000001"}
+```
+
+**201** dengan `Cache-Control: no-store`. Perlakukan `code` sebagai string enam digit agar nol awal tetap tampil. Gunakan `server_now` untuk perkiraan countdown. PostgreSQL menetapkan batas eksklusif pada yang lebih awal antara dua menit sejak terbit dan akhir efektif sesi. Tutup manual dapat mempersingkat batas.
+
+```json
+{"data":{"challenge_id":"40000000-0000-4000-8000-000000000001","code":"012345","expires_at":"2099-04-01T01:12:00Z","server_now":"2099-04-01T01:10:00Z"}}
+```
+
+Penerbitan baru menggantikan challenge sebelumnya yang belum diklaim untuk pasangan mahasiswa dan sesi itu. Penerbitan dan klaim diserialisasi bersama penutupan sesi, sehingga challenge yang sudah diklaim tetap berlaku bagi operasi yang memakainya. Replay dengan key dan body sama mengembalikan challenge, kode, dan waktu awal yang sama dalam 24 jam, termasuk setelah diganti, kedaluwarsa, diklaim atau sesi ditutup. Replay tidak menerbitkan ulang. Respons awal dan data challenge yang terenkripsi ditulis konsisten dalam PostgreSQL. Endpoint tidak memakai Storage. Kode hanya keluar lewat respons penerbitan dan replay-nya.
+
+Galat mengikuti [idempotensi](#retry-dan-operasi-tulis). Tambahan **400** `INVALID_REQUEST` untuk JSON rusak/terlalu besar (4.096 byte), **404** `SESSION_NOT_FOUND` atau `STUDENT_NOT_FOUND` (termasuk belum memenuhi syarat), **409** `SESSION_NOT_ACTIVE`, **415** `UNSUPPORTED_CONTENT_TYPE`, **422** `VALIDATION_ERROR`, **503** `STT_UNAVAILABLE` (STT atau enkripsi belum siap) atau `SERVICE_UNAVAILABLE` (DB), dan **500** `INTERNAL_ERROR` pada kegagalan internal. Penerbitan baru dengan STT belum siap dapat membuat reservasi sementara hingga 15 detik. Gunakan key yang sama jika retry mendapat `REQUEST_IN_PROGRESS`.
+
+### POST /sessions/{session_id}/verifications
+
+Mencoba verifikasi mahasiswa pada sesi. Path `session_id` UUID, tanpa query, cookie atau Origin wajib. Wajib `Idempotency-Key` dan multipart dengan `student_id` serta `challenge_id` (keduanya teks UUID) dan satu file `audio`. Server membaca kode dari challenge yang disimpan. Body dengan field kode atau transkrip ditolak. Jam PostgreSQL menentukan waktu admission setelah upload lengkap. Admission pertama memerlukan sesi aktif, peserta yang memenuhi syarat, dan challenge milik pasangan itu yang belum diklaim dan belum kedaluwarsa. Satu challenge hanya dapat diklaim oleh satu operasi. Operasi yang sudah melalui admission boleh selesai atau dipulihkan dengan key, challenge dan byte audio yang sama setelah kedaluwarsa maupun sesi tutup, selama jendela operasi 24 jam masih berlaku.
+
+```bash
+curl -H "Idempotency-Key: 40000000-0000-4000-8000-000000000002" -F "student_id=10000000-0000-4000-8000-000000000001" -F "challenge_id=40000000-0000-4000-8000-000000000001" -F "audio=@contoh.wav" http://127.0.0.1:8000/api/v1/sessions/20000000-0000-4000-8000-000000000001/verifications
+```
+
+**200** untuk hasil yang difinalisasi, termasuk kualitas gagal, kode gagal, atau model menolak.
+
+```json
+{"data":{"attempt_id":"30000000-0000-4000-8000-000000000001","quality":{"accepted":true,"duration_ms":3600,"issues":[]},"code_check":"matched","model_result":"HADIR","attendance_state":"saved","attendance_recorded_at":"2099-04-01T01:10:10Z"}}
 ```
 
 | Field | Arti |
 | --- | --- |
-| `quality.accepted` | Klip lolos kualitas. Jika false, `model_result` null, `attendance_state` `not_recorded`, dan `attendance_recorded_at` null. |
-| `model_result` | `HADIR`, `ULANGI`, `TOLAK`, atau null. `ULANGI` dan `TOLAK` menghasilkan `not_recorded`. |
+| `quality.accepted` | Klip lolos kualitas. Jika false, `code_check=not_run` dan `model_result` null. |
+| `code_check` | `not_run` bila kualitas gagal, `matched` bila enam digit cocok, `mismatch` bila enam digit berbeda, atau `unreadable` bila extractor tidak menemukan satu kode enam digit berurutan yang valid. |
+| `model_result` | `HADIR`, `ULANGI`, `TOLAK`, atau null ketika speaker tidak dijalankan. Pemeriksaan speaker hanya berjalan setelah `matched`. `ULANGI`, `TOLAK` dan null menghasilkan `not_recorded`. |
 | `attendance_state` | `saved` berarti satu catatan baru `HADIR` dengan sumber `voice` sudah tersimpan. `already_recorded` berarti catatan sudah ada, termasuk catatan manual `TIDAK_HADIR`; status akhir harus dibaca dari rekap admin. `not_recorded` berarti percobaan ini tidak menulis catatan kehadiran. |
 | `attendance_recorded_at` | Timestamp hanya untuk `saved` dan `already_recorded`; null untuk `not_recorded`. |
 
-Galat mengikuti aturan [upload](#pagination-dan-upload) dan [idempotensi](#retry-dan-operasi-tulis), ditambah **404** `SESSION_NOT_FOUND` atau `STUDENT_NOT_FOUND` (mahasiswa tidak ditemukan atau belum memenuhi syarat), **409** `SESSION_NOT_ACTIVE`, dan **503** `VERIFICATION_UNAVAILABLE` untuk kegagalan pemrosesan atau hasil simpan yang belum terkonfirmasi.
+Galat mengikuti aturan [upload](#pagination-dan-upload) dan [idempotensi](#retry-dan-operasi-tulis). Tambahan **404** `SESSION_NOT_FOUND`, `STUDENT_NOT_FOUND` atau `CHALLENGE_NOT_FOUND` (challenge tidak dikenal atau bukan milik pasangan itu), serta **409** `SESSION_NOT_ACTIVE`, `CHALLENGE_EXPIRED`, `CHALLENGE_SUPERSEDED` atau `CHALLENGE_ALREADY_CLAIMED`. `SESSION_NOT_ACTIVE` diperiksa sebelum state challenge pada admission pertama. **503** `STT_BUSY` dan `STT_UNAVAILABLE` menandakan kegagalan sementara pada tahap kode. **503** `VERIFICATION_UNAVAILABLE` menandakan kegagalan lain atau hasil simpan belum terkonfirmasi. Pada 503, retry tetap memakai key, challenge, dan byte audio yang sama. `Retry-After` pada galat STT berisi 2 detik.
 
-Setelah diterima, metadata percobaan tersimpan walaupun kualitas gagal, model menolak atau pemrosesan kemudian gagal. Gagal sebelum penerimaan tidak membuat catatan percobaan, meskipun key dapat sudah direservasi. Audio tidak disimpan ke Storage; file sementara dibersihkan. Finalisasi yang bersamaan dengan koreksi tidak menimpa catatan manual yang sudah ada. Replay key yang sama tidak menambah percobaan atau menggandakan catatan kehadiran.
+Setelah admission, metadata percobaan tersimpan walaupun kualitas gagal, kode gagal, model menolak atau pemrosesan kemudian gagal. Gagal sebelum admission tidak membuat catatan percobaan, meskipun key dapat sudah direservasi. File sementara dibersihkan dan audio tidak disimpan ke Storage. Transkrip serta kode ekstraksi tidak disimpan. Finalisasi yang bersamaan dengan koreksi mempertahankan catatan manual yang sudah ada. Replay key yang sama tidak menambah percobaan atau menggandakan catatan kehadiran.
 
 Implementasi memakai cosine similarity ECAPA-TDNN atas seluruh profil terdaftar. Dengan presisi sebelum pembulatan, skor klaim <0,20 menghasilkan `TOLAK`; skor <0,30 atau margin <0,05 menghasilkan `ULANGI`; selebihnya `HADIR`. Margin adalah selisih terhadap pesaing terbaik, dengan nilai 1,0 jika tidak ada pesaing. Skor dan margin tidak dikirim ke klien. [Baseline model](model-audit.md)
 
@@ -438,10 +458,10 @@ Pengiriman bersifat best effort, tanpa histori, resume dengan `Last-Event-ID`, a
 
 ## Cakupan OpenAPI
 
-`/openapi.json` memuat operasi yang tersedia, skema multipart untuk tiga upload, header `Idempotency-Key` untuk lima operasi, status sukses utama termasuk 204, dan media sukses CSV/SSE. OpenAPI masih parsial untuk body JSON admin, parameter query yang dibaca manual, format UUID path, schema respons JSON, status dan envelope galat runtime, cookie admin sebagai security scheme, serta payload tiap event SSE. Beberapa route menampilkan 422 bawaan FastAPI yang skemanya berbeda dari galat validator aplikasi. Gunakan dokumen ini untuk integrasi.
+`/openapi.json` memuat skema multipart untuk tiga upload, body JSON untuk penerbitan challenge, header `Idempotency-Key` untuk enam operasi, status sukses utama termasuk 204, dan media sukses CSV/SSE. OpenAPI masih parsial untuk body JSON admin, parameter query yang dibaca manual, format UUID path, schema respons JSON, status dan envelope galat runtime, cookie admin sebagai security scheme, serta payload tiap event SSE. Beberapa route menampilkan 422 bawaan FastAPI yang skemanya berbeda dari galat validator aplikasi. Gunakan dokumen ini untuk integrasi.
 
 ## Catatan audit perilaku
 
 - [Alur halaman hasil verifikasi](page-flows.md#04-hasil-verifikasi) menyebut tampilan status kehadiran yang sudah ada. Respons publik hanya memberi `already_recorded` dan waktu catatan pada kasus itu. Tampilkan **Kehadiran sudah tercatat**; status akhir, termasuk hasil koreksi dosen, tersedia di rekap admin.
 - 503 dapat mengakhiri request tanpa konfirmasi meski commit terjadi. Untuk SSE, 503 berlaku sebelum stream terbuka; kegagalan setelah itu dapat hanya menutup stream.
-- Tidak ada perubahan aturan bisnis dalam audit ini. Contoh menuliskan perilaku aktual, termasuk 200 saat menutup ulang sesi yang sudah tertutup dan `PARTICIPANT_NOT_FOUND` saat meminta detail peserta pada sesi terjadwal.
+- Verifikasi memerlukan `challenge_id` sejak cutover backend ini. Klien lama yang hanya mengirim `student_id` dan `audio` akan menerima **422**. Rekap masih dapat membaca percobaan lama.

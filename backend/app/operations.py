@@ -159,7 +159,7 @@ async def remove_expired_atomic_operations(db: psycopg.AsyncConnection, scope: s
 
 async def run_operation(
     db: psycopg.AsyncConnection, scope: str, key: UUID, payload: dict,
-    mutate: Callable[[], Awaitable[ResponseData]],
+    mutate: Callable[[UUID], Awaitable[ResponseData]], *, referenced: bool = False,
 ) -> ResponseData:
     canonical = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
     digest = hashlib.sha256(canonical).digest()
@@ -177,7 +177,7 @@ async def run_operation(
             # mutation raises after writing, undo its writes before recording the error.
             try:
                 async with db.transaction():
-                    status, body = await mutate()
+                    status, body = await mutate(operation.id)
             except APIError as error:
                 if not 400 <= error.status < 500:
                     raise
@@ -193,7 +193,8 @@ async def run_operation(
                 """,
                 (status, Jsonb(body), operation.id),
             )
-            await remove_expired_atomic_operations(db, scope)
+            if not referenced:
+                await remove_expired_atomic_operations(db, scope)
             return status, body
     except psycopg.errors.LockNotAvailable:
         raise in_progress() from None

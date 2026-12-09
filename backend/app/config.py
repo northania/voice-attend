@@ -8,6 +8,7 @@ from dotenv import dotenv_values
 
 ENV_FILE = Path(__file__).resolve().parents[1] / ".env"
 DEFAULT_MODEL_CACHE = Path.home() / ".cache" / "voiceattend" / "model"
+DEFAULT_STT_CACHE = Path.home() / ".cache" / "voiceattend" / "whisper-small"
 
 
 def parse_url(name: str, value: str, schemes: tuple[str, ...]) -> SplitResult:
@@ -51,6 +52,9 @@ class Settings:
     admin_code: str | None = field(repr=False)
     model_device: str | None = None
     model_cache_dir: Path = DEFAULT_MODEL_CACHE
+    stt_device: str | None = None
+    stt_cache_dir: Path = DEFAULT_STT_CACHE
+    challenge_key: bytes | None = field(default=None, repr=False)
 
     @classmethod
     def load(cls) -> "Settings":
@@ -92,7 +96,16 @@ class Settings:
         if device is not None and not re.fullmatch(r"cpu|cuda(?::[0-9]+)?", device):
             raise ValueError("MODEL_DEVICE harus cpu, cuda, atau cuda:N.")
         cache_dir = values.get("MODEL_CACHE_DIR")
+        stt_device = values.get("STT_DEVICE") or None
+        if stt_device is not None and not re.fullmatch(r"cpu|cuda(?::[0-9]+)?", stt_device):
+            raise ValueError("STT_DEVICE harus cpu, cuda, atau cuda:N.")
+        stt_cache = values.get("STT_CACHE_DIR")
+        challenge_key = values.get("SPOKEN_CHALLENGE_KEY") or None
+        if challenge_key is not None and not re.fullmatch(r"[0-9a-fA-F]{64}", challenge_key):
+            raise ValueError("SPOKEN_CHALLENGE_KEY harus berupa 64 digit heksadesimal.")
         return cls(
             frontend_origins, database_url, supabase_url, storage_key, admin_code, device,
             Path(cache_dir).expanduser() if cache_dir else DEFAULT_MODEL_CACHE,
+            stt_device, Path(stt_cache).expanduser() if stt_cache else DEFAULT_STT_CACHE,
+            bytes.fromhex(challenge_key) if challenge_key else None,
         )

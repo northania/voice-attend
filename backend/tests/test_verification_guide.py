@@ -1,6 +1,7 @@
 """Run the documented client through the real ASGI admin routes."""
 
 import asyncio
+import json
 from contextlib import asynccontextmanager, redirect_stdout
 from datetime import UTC, datetime
 from io import StringIO
@@ -37,6 +38,8 @@ class VerificationGuideTests(TestCase):
         admin_sql = AsyncMock(side_effect=[(expires_at,), (admin_id, expires_at), (admin_id, expires_at), (admin_id,)])
         admin_responses = []
         verification_keys = []
+        challenge_keys = []
+        challenge_ids = []
         output = StringIO()
 
         async def run_operation(_db, scope, *_args):
@@ -72,12 +75,22 @@ class VerificationGuideTests(TestCase):
                 return httpx.Response(200, json={"data": {
                     "session": session | {"status": "active"}, "server_now": NOW,
                 }})
+            if path == f"/sessions/{session_id}/spoken-challenges":
+                self.assertEqual(json.loads(request.content), {"student_id": student_id})
+                cid = str(uuid4())
+                challenge_keys.append(request.headers["Idempotency-Key"])
+                challenge_ids.append(cid)
+                return httpx.Response(201, json={"data": {
+                    "challenge_id": cid, "code": "000111", "expires_at": NOW,
+                }})
             self.assertEqual(path, f"/sessions/{session_id}/verifications")
             self.assertIn(student_id.encode(), request.content)
+            self.assertIn(challenge_ids[-1].encode(), request.content)
+            self.assertNotIn(b"000111", request.content)
             verification_keys.append(request.headers["Idempotency-Key"])
             return httpx.Response(200, json={"data": {
                 "quality": {"accepted": True, "issues": []},
-                "model_result": "ULANGI", "attendance_state": "not_recorded",
+                "code_check": "matched", "model_result": "ULANGI", "attendance_state": "not_recorded",
             }})
 
         real_client = httpx.Client
@@ -94,7 +107,7 @@ class VerificationGuideTests(TestCase):
 
                 with (
                     patch("httpx.Client", side_effect=client_factory),
-                    patch("builtins.input", side_effect=[NIM, *map(str, clips), "tidak"]),
+                    patch("builtins.input", side_effect=[NIM, str(clips[0]), "YA", "sama", str(clips[1])]),
                     patch("time.sleep"),
                     patch("app.admin.session_query", admin_sql),
                     patch("app.sessions.session_connection", session_connection),
@@ -116,6 +129,8 @@ class VerificationGuideTests(TestCase):
             self.assertEqual(len(verification_keys), 3)
             self.assertEqual(verification_keys[0], verification_keys[1])
             self.assertNotEqual(verification_keys[1], verification_keys[2])
+            self.assertEqual(len(set(challenge_keys)), 2)
+            self.assertFalse(set(challenge_keys) & set(verification_keys))
             self.assertIn("Keputusan model ULANGI", output.getvalue())
             self.assertIn("Respons replay sama True", output.getvalue())
             cookie_value = admin_responses[0][2].cookies["va_admin"]

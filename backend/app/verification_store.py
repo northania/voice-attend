@@ -12,12 +12,15 @@ from psycopg.types.json import Jsonb
 
 from .api import APIError, utc_string
 from .audio import AudioQuality
+from .challenges import ISSUE_SCOPE, claim, purge_expired_codes
 from .events import REPORT, notify
 from .operations import Reservation, in_progress, reserve
-from .sessions import SESSION_COLUMNS, SESSION_TIMELINE_LOCK, Session, database_now, not_found
+from .sessions import database_now
+from .stt import STT_PIPELINE
 from .verification_score import Decision
 
-SCOPE = "public:verification"
+SCOPE = "public:spoken-challenge:verify"
+LEGACY_SCOPE = "public:verification"
 LEASE_SECONDS = 120
 logger = logging.getLogger(__name__)
 
@@ -30,6 +33,7 @@ def verification_unavailable() -> APIError:
 class Attempt:
     id: UUID
     submitted_at: datetime
+    code_envelope: bytes | None
 
 
 async def lock_operation(db, reservation: Reservation) -> datetime:
@@ -108,60 +112,44 @@ class VerificationStore:
         async with self.connection() as db:
             return await reserve(db, SCOPE, key, digest, lease_seconds=LEASE_SECONDS)
 
-    async def admit(self, reservation: Reservation, session_id: UUID, student_id: UUID) -> Attempt:
+    async def admit(self, reservation: Reservation, session_id: UUID, student_id: UUID, challenge_id: UUID) -> Attempt:
         async with self.connection() as db, db.transaction():
             deadline = await lock_operation(db, reservation)
             cursor = await db.execute(
-                "SELECT id, submitted_at, state FROM voiceattend.verification_attempts WHERE operation_id = %s",
-                (reservation.id,),
+                """
+                SELECT a.id, a.submitted_at, a.state, c.code_envelope
+                FROM voiceattend.verification_attempts a
+                JOIN voiceattend.spoken_challenges c ON c.id = a.challenge_id
+                WHERE a.operation_id = %s AND a.challenge_id = %s
+                """,
+                (reservation.id, challenge_id),
             )
             existing = await cursor.fetchone()
             if existing is not None:
-                attempt_id, submitted_at, state = existing
+                attempt_id, submitted_at, state, envelope = existing
                 if state == "failed":
                     await db.execute(
                         """
                         UPDATE voiceattend.verification_attempts
                         SET state = 'pending', finished_at = NULL, quality_passed = NULL,
-                            reason_code = NULL, duration_ms = NULL
+                            reason_code = NULL, duration_ms = NULL, code_check = 'not_run'
                         WHERE id = %s
                         """,
                         (attempt_id,),
                     )
                 elif state != "pending":
                     raise verification_unavailable()
-                return Attempt(attempt_id, submitted_at)
+                return Attempt(attempt_id, submitted_at, envelope)
 
-            await db.execute("SELECT pg_advisory_xact_lock(%s)", (SESSION_TIMELINE_LOCK,))
-            cursor = await db.execute(
-                f"SELECT {SESSION_COLUMNS} FROM voiceattend.sessions WHERE id = %s", (session_id,),
-            )
-            row = await cursor.fetchone()
-            if row is None:
-                raise not_found()
-            session = Session(*row)
-            now = await database_now(db)
-            if now >= deadline:
-                raise in_progress()
-            if session.status(now) != "active":
-                raise APIError(409, "SESSION_NOT_ACTIVE", "Sesi absensi tidak aktif.")
-            cursor = await db.execute(
-                """
-                SELECT 1 FROM voiceattend.students
-                WHERE id = %s AND registered_at <= %s AND registered_at < %s
-                """,
-                (student_id, now, session.effective_end),
-            )
-            if await cursor.fetchone() is None:
-                raise APIError(404, "STUDENT_NOT_FOUND", "Mahasiswa tidak ditemukan untuk sesi ini.")
-            attempt = Attempt(uuid4(), now)
+            now, envelope = await claim(db, challenge_id, session_id, student_id, reservation.id, deadline)
+            attempt = Attempt(uuid4(), now, envelope)
             await db.execute(
                 """
                 INSERT INTO voiceattend.verification_attempts
-                    (id, operation_id, session_id, student_id, submitted_at, state)
-                VALUES (%s, %s, %s, %s, %s, 'pending')
+                    (id, operation_id, session_id, student_id, submitted_at, state, challenge_id, code_check, stt_pipeline)
+                VALUES (%s, %s, %s, %s, %s, 'pending', %s, 'not_run', %s)
                 """,
-                (attempt.id, reservation.id, session_id, student_id, attempt.submitted_at),
+                (attempt.id, reservation.id, session_id, student_id, attempt.submitted_at, challenge_id, STT_PIPELINE),
             )
             return attempt
 
@@ -172,8 +160,15 @@ class VerificationStore:
 
     async def complete(
         self, reservation: Reservation, attempt: Attempt, session_id: UUID, student_id: UUID,
-        quality: AudioQuality, decision: Decision | None,
+        quality: AudioQuality, decision: Decision | None, code_check: str,
     ) -> dict:
+        if decision is not None:
+            state, reason = "decided", decision.reason
+        elif quality.accepted:
+            state = "challenge_rejected"
+            reason = "SPOKEN_CODE_MISMATCH" if code_check == "mismatch" else "SPOKEN_CODE_UNREADABLE"
+        else:
+            state, reason = "quality_rejected", "AUDIO_QUALITY_FAILED"
         async with self.connection() as db, db.transaction():
             deadline = await lock_operation(db, reservation)
             accepted = decision is not None and decision.result == "HADIR"
@@ -191,14 +186,14 @@ class VerificationStore:
                 """
                 UPDATE voiceattend.verification_attempts
                 SET finished_at = %s, state = %s, quality_passed = %s, model_result = %s,
-                    claim_score = %s, margin = %s, reason_code = %s, duration_ms = %s
+                    claim_score = %s, margin = %s, reason_code = %s, duration_ms = %s, code_check = %s
                 WHERE id = %s AND operation_id = %s AND state = 'pending'
                 """,
                 (
-                    finished_at, "decided" if decision else "quality_rejected", quality.accepted,
+                    finished_at, state, quality.accepted,
                     decision.result if decision else None, decision.claim_score if decision else None,
-                    decision.margin if decision else None, decision.reason if decision else "AUDIO_QUALITY_FAILED",
-                    quality.duration_ms, attempt.id, reservation.id,
+                    decision.margin if decision else None, reason,
+                    quality.duration_ms, code_check, attempt.id, reservation.id,
                 ),
             )
             if updated.rowcount != 1:
@@ -206,6 +201,7 @@ class VerificationStore:
             body = {"data": {
                 "attempt_id": str(attempt.id),
                 "quality": asdict(quality),
+                "code_check": code_check,
                 "model_result": decision.result if decision else None,
                 "attendance_state": attendance_state,
                 "attendance_recorded_at": utc_string(recorded_at) if recorded_at else None,
@@ -215,7 +211,7 @@ class VerificationStore:
         return body
 
     async def fail(
-        self, reservation: Reservation, error: APIError, quality: AudioQuality | None,
+        self, reservation: Reservation, error: APIError, quality: AudioQuality | None, *, code_matched: bool = False,
     ) -> None:
         async with self.connection() as db, db.transaction():
             # When commit acknowledgement is lost, a completed row cannot
@@ -225,12 +221,12 @@ class VerificationStore:
                 """
                 UPDATE voiceattend.verification_attempts
                 SET state = 'failed', finished_at = greatest(clock_timestamp(), submitted_at),
-                    quality_passed = %s, reason_code = %s, duration_ms = %s
+                    quality_passed = %s, reason_code = %s, duration_ms = %s, code_check = %s
                 WHERE operation_id = %s AND state = 'pending'
                 RETURNING session_id
                 """,
                 (quality.accepted if quality else None, error.body["error_code"],
-                 quality.duration_ms if quality else None, reservation.id),
+                 quality.duration_ms if quality else None, "matched" if code_matched else "not_run", reservation.id),
             )
             row = await updated.fetchone()
             if row is not None:
@@ -269,17 +265,18 @@ class VerificationStore:
             )
             for session_id in {row[0] for row in await recovered.fetchall()}:
                 await notify(db, REPORT, session_id)
+            await purge_expired_codes(db)
             await db.execute(
                 """
                 WITH expired AS (
                     SELECT id FROM voiceattend.api_operations
-                    WHERE scope = %s AND http_status IS NOT NULL AND expires_at <= statement_timestamp()
+                    WHERE scope IN (%s, %s, %s) AND http_status IS NOT NULL AND expires_at <= statement_timestamp()
                     LIMIT 32 FOR UPDATE SKIP LOCKED
                 )
                 UPDATE voiceattend.api_operations SET http_status = NULL, response_body = NULL
                 WHERE id IN (SELECT id FROM expired)
                 """,
-                (SCOPE,),
+                (SCOPE, ISSUE_SCOPE, LEGACY_SCOPE),
             )
 
 

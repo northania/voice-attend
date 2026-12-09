@@ -106,7 +106,7 @@ def correction_data(
 async def participant_history(db, row: ReportRow, session_id: UUID) -> dict:
     cursor = await db.execute(
         """
-        SELECT id, submitted_at, finished_at, state, quality_passed, model_result, reason_code
+        SELECT id, submitted_at, finished_at, state, quality_passed, model_result, reason_code, code_check
         FROM voiceattend.verification_attempts
         WHERE session_id = %s AND student_id = %s
         ORDER BY submitted_at DESC, id DESC LIMIT %s
@@ -122,8 +122,9 @@ async def participant_history(db, row: ReportRow, session_id: UUID) -> dict:
             "quality_passed": quality_passed,
             "model_result": model_result,
             "reason_code": reason_code,
+            "code_check": code_check,
         }
-        for attempt_id, submitted_at, finished_at, state, quality_passed, model_result, reason_code
+        for attempt_id, submitted_at, finished_at, state, quality_passed, model_result, reason_code, code_check
         in await cursor.fetchall()
     ]
     cursor = await db.execute(

@@ -1,4 +1,5 @@
-# Optional CLI experiment. Preserve existing packages with a local pip-list constraint file.
+# Whisper CLI and backend spoken challenge. Preserve installed Torch with local constraints.
 -c requirements.txt
 openai-whisper==20250625
 numba==0.61.2
+cryptography==46.0.7

@@ -27,6 +27,10 @@ export class ApiError extends Error {
   }
 }
 
+function timeoutError() {
+  return new ApiError({ status: 0, code: "REQUEST_TIMEOUT", message: "Waktu tunggu habis. Hasil permintaan belum terkonfirmasi." });
+}
+
 function parseRetryAfter(value) {
   if (!value) return null;
   const seconds = Number(value);
@@ -63,6 +67,7 @@ export async function request(path, { method = "GET", json, form, admin = false,
       cache: "no-store",
     });
   } catch (err) {
+    if (err?.name === "TimeoutError" || signal?.reason?.name === "TimeoutError") throw timeoutError();
     if (err?.name === "AbortError") throw err;
     throw new ApiError({
       status: 0,
@@ -77,7 +82,12 @@ export async function request(path, { method = "GET", json, form, admin = false,
   let payload = null;
   try {
     payload = await res.json();
-  } catch {
+  } catch (err) {
+    if (signal?.reason?.name === "TimeoutError" || err?.name === "TimeoutError") throw timeoutError();
+    if (err?.name === "AbortError") throw err;
+    if (res.ok) {
+      throw new ApiError({ status: 0, code: "INVALID_RESPONSE", message: "Respons server belum dapat dibaca." });
+    }
     payload = null;
   }
 
@@ -155,6 +165,10 @@ const MESSAGES = {
   UNSUPPORTED_CONTENT_TYPE: "Jenis data yang dikirim tidak didukung.",
   SESSION_NOT_FOUND: "Sesi tidak ditemukan.",
   STUDENT_NOT_FOUND: "Mahasiswa tidak ditemukan atau belum terdaftar.",
+  CHALLENGE_NOT_FOUND: "Kode ini tidak berlaku untuk pilihan tersebut.",
+  CHALLENGE_EXPIRED: "Waktu kirim untuk kode ini sudah habis.",
+  CHALLENGE_SUPERSEDED: "Kode ini sudah diganti.",
+  CHALLENGE_ALREADY_CLAIMED: "Kode ini sudah dipakai pada percobaan lain.",
   PARTICIPANT_NOT_FOUND: "Mahasiswa bukan peserta sesi ini.",
   SESSION_NOT_ACTIVE: "Sesi ini sudah tidak dibuka. Pilih sesi lain.",
   SESSION_NOT_STARTED: "Sesi belum dimulai.",
@@ -169,6 +183,8 @@ const MESSAGES = {
   SERVICE_UNAVAILABLE: "Layanan sedang tidak tersedia. Coba lagi sebentar.",
   ENROLLMENT_UNAVAILABLE: "Pendaftaran belum dapat diproses. Data Anda masih tersimpan di halaman ini, coba lagi.",
   VERIFICATION_UNAVAILABLE: "Verifikasi belum terkonfirmasi. Coba kirim ulang rekaman yang sama.",
+  STT_BUSY: "Pemeriksaan kode sedang sibuk.",
+  STT_UNAVAILABLE: "Pemeriksaan kode belum tersedia.",
   REALTIME_UNAVAILABLE: "Pembaruan langsung belum tersedia.",
   INTERNAL_ERROR: "Terjadi kesalahan di server.",
 };
