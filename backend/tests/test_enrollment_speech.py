@@ -56,18 +56,21 @@ class EnrollmentSpeechTests(unittest.TestCase):
         self.assertEqual(word_scores(expected, expected[:-1]), (0.2, 0.8))
         self.assertFalse(close_enough(expected, expected[:-1]))
         self.assertFalse(close_enough(expected, ["eh", "hm", *expected]))
-        course = PROMPTS["K02"]
-        self.assertIsNone(self.check("K02", "eh " + course.replace("mengikuti", "ikut")))
-        self.assertEqual(self.check("K02", course.replace("mengikuti", "ikut").replace("kelas", "ruang")), "SPEECH_TEXT_MISMATCH")
-        self.assertEqual(self.check("K02", course.replace("Learning", "Vision")), "SPEECH_TEXT_MISMATCH")
+        prompt = "Saya mengikuti perkuliahan dan hadir di kelas hari ini."
+        self.assertEqual(PROMPTS["K02"], prompt)
+        self.assertIsNone(self.check("K02", prompt.replace("mengikuti", "ikut")))
+        self.assertIsNone(self.check("K02", "eh " + prompt))
+        self.assertEqual(self.check("K02", "eh " + prompt.replace("mengikuti", "ikut")), "SPEECH_TEXT_MISMATCH")
+        self.assertEqual(self.check("K02", prompt.replace("mengikuti", "ikut").replace("kelas", "ruang")), "SPEECH_TEXT_MISMATCH")
+        self.assertEqual(self.check("K02", "Saya mengikuti mata kuliah Deep Learning dan hadir di kelas hari ini."), "SPEECH_TEXT_MISMATCH")
 
     def test_unrelated_empty_partial_and_gibberish_are_rejected(self):
         for slot in PROMPTS:
             self.assertEqual(self.check(slot, "  , \n ."), "SPEECH_EMPTY")
             self.assertIsNotNone(self.check(slot, "wub zib bla glar"))
             self.assertIsNotNone(self.check(slot, "Hari ini saya pergi ke pasar bersama teman"))
-        self.assertEqual(self.check("K02", "mata kuliah Deep Learning hari ini"), "SPEECH_TEXT_MISMATCH")
-        self.assertEqual(self.check("K02", "Saya hari ini mengikuti Deep Learning di mata kuliah kelas dan hadir"), "SPEECH_TEXT_MISMATCH")
+        self.assertEqual(self.check("K02", "perkuliahan hari ini"), "SPEECH_TEXT_MISMATCH")
+        self.assertEqual(self.check("K02", "Saya hari ini mengikuti perkuliahan di kelas dan hadir"), "SPEECH_TEXT_MISMATCH")
 
     def test_count_requires_exact_order_and_accepts_word_and_numeral_variants(self):
         self.assertIsNone(self.check("K03", "1 dua, 3, 4, 5, 6, 7, 8, sembilan, 10"))

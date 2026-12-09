@@ -106,7 +106,7 @@ Mengembalikan teks panduan dari backend tanpa autentikasi atau parameter. Fronte
 **200** dengan `Cache-Control: no-store`.
 
 ```json
-{"data":{"slots":[{"code":"K01","template":"Nama saya {name}, nomor induk mahasiswa saya {nim}."},{"code":"K02","template":"Saya mengikuti mata kuliah Deep Learning dan hadir di kelas hari ini."},{"code":"K03","template":"Satu, dua, tiga, empat, lima, enam, tujuh, delapan, sembilan, sepuluh."}]}}
+{"data":{"slots":[{"code":"K01","template":"Nama saya {name}, nomor induk mahasiswa saya {nim}."},{"code":"K02","template":"Saya mengikuti perkuliahan dan hadir di kelas hari ini."},{"code":"K03","template":"Satu, dua, tiga, empat, lima, enam, tujuh, delapan, sembilan, sepuluh."}]}}
 ```
 
 ### POST /enrollments
@@ -141,7 +141,7 @@ Galat mengikuti aturan [upload](#pagination-dan-upload) dan [idempotensi](#retry
 {"error":{"error_code":"AUDIO_SPEECH_MISMATCH","message":"Ucapan pada satu atau lebih rekaman belum sesuai panduan.","details":{"slots":{"K02":["SPEECH_TEXT_MISMATCH"]}}}}
 ```
 
-Alasan isi ucapan yang mungkin adalah `SPEECH_EMPTY`, `SPEECH_TEXT_MISMATCH`, dan `SPEECH_NUMBERS_MISMATCH`. K01 memeriksa urutan **Nama saya** lalu **nomor induk mahasiswa saya**, dengan isian ucapan di antara keduanya dan setelah frasa kedua. Bagian isian bebas dari pembandingan dengan data formulir. Pemeriksaan ini memastikan adanya isian ucapan dan tidak memverifikasi identitas. K02 memeriksa kalimat mata kuliah dan frasa `Deep Learning`. K03 mengharuskan urutan satu sampai sepuluh. [Aturan pencocokan](enrollment-testing.md#cara-backend-mencocokkan-ucapan)
+Alasan isi ucapan yang mungkin adalah `SPEECH_EMPTY`, `SPEECH_TEXT_MISMATCH`, dan `SPEECH_NUMBERS_MISMATCH`. K01 memeriksa urutan **Nama saya** lalu **nomor induk mahasiswa saya**, dengan isian ucapan di antara keduanya dan setelah frasa kedua. Bagian isian bebas dari pembandingan dengan data formulir. Pemeriksaan ini memastikan adanya isian ucapan dan tidak memverifikasi identitas. K02 mencocokkan kalimat **Saya mengikuti perkuliahan dan hadir di kelas hari ini.** K03 mengharuskan urutan satu sampai sepuluh. [Aturan pencocokan](enrollment-testing.md#cara-backend-mencocokkan-ucapan)
 
 Backend menjalankan seluruh pemeriksaan kualitas sebelum Whisper. Ketiga ucapan harus cocok sebelum pembentukan voiceprint, staging Storage, atau finalisasi mahasiswa. Backend membandingkan teks ekspektasi setelah transkripsi. Klien tidak mengirim teks ekspektasi atau transkrip. Transkrip tidak masuk respons, database, atau log. Database menyimpan mahasiswa, consent, profil, dan metadata. Storage menyimpan tiga klip WAV PCM16 mono 16 kHz di bucket privat. Jurnal Storage dan keunikan NIM tetap berlaku. Hasil terminal dapat diputar ulang dengan payload dan key yang sama. Gunakan key baru jika mengganti klip. Setelah commit, backend mengirim invalidasi mahasiswa dan rekap sesi yang aktif.
 

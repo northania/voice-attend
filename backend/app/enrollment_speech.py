@@ -5,12 +5,11 @@ import unicodedata
 
 IDENTITY_START = "Nama saya"
 IDENTITY_BRIDGE = "nomor induk mahasiswa saya"
-COURSE = "Deep Learning"
 COUNT_WORDS = ("satu", "dua", "tiga", "empat", "lima", "enam", "tujuh", "delapan", "sembilan", "sepuluh")
 COUNT_ALIASES = {str(index): word for index, word in enumerate(COUNT_WORDS, start=1)}
 PROMPTS = {
     "K01": f"{IDENTITY_START} {{name}}, {IDENTITY_BRIDGE} {{nim}}.",
-    "K02": f"Saya mengikuti mata kuliah {COURSE} dan hadir di kelas hari ini.",
+    "K02": "Saya mengikuti perkuliahan dan hadir di kelas hari ini.",
     "K03": ", ".join(COUNT_WORDS).capitalize() + ".",
 }
 
@@ -80,8 +79,4 @@ def speech_issue(slot: str, transcript: str) -> str | None:
         count = tuple(COUNT_ALIASES.get(word, word) for word in observed)
         return None if count == COUNT_WORDS else "SPEECH_NUMBERS_MISMATCH"
 
-    course = words(COURSE)
-    mentions_course = any(observed[i:i + len(course)] == course for i in range(len(observed)))
-    if mentions_course and close_enough(words(PROMPTS[slot]), observed):
-        return None
-    return "SPEECH_TEXT_MISMATCH"
+    return None if close_enough(words(PROMPTS[slot]), observed) else "SPEECH_TEXT_MISMATCH"

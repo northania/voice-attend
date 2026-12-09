@@ -286,7 +286,9 @@ async function issueChallenge() {
 }
 
 // ================================================================ LANGKAH 2
-const rec = new ClipRecorder({ name: "absensi", onChange: () => renderRecorder() });
+const rec = new ClipRecorder({
+  name: "absensi", onChange: () => renderRecorder(), onProgress: () => renderRecordingProgress(),
+});
 const recBtn = $("#rec-btn");
 const playBtn = $("#play-btn");
 const fileInput = $("#file-input");
@@ -367,31 +369,40 @@ function renderRecorder() {
   renderCountdown();
 
   const recording = rec.phase === "recording";
+  const processing = rec.phase === "processing";
   const beforeDeadline = remainingMs() > 0;
   const frozen = issuing || Boolean(state.submission);
   recBtn.className = recording ? "btn btn-danger-outline" : rec.hasClip ? "btn" : "btn btn-primary";
   recBtn.innerHTML = recording
     ? `${icon("stop", 16)}<span>Berhenti</span>`
-    : rec.hasClip
+    : processing ? "<span>Memproses…</span>" : rec.hasClip
       ? `${icon("redo", 18)}<span>Rekam ulang</span>`
       : `<span class="rec-dot"></span><span>Mulai rekam</span>`;
-  recBtn.disabled = !recording && (frozen || rec.starting || !beforeDeadline);
+  recBtn.disabled = !recording && (processing || frozen || rec.starting || !beforeDeadline);
   playBtn.innerHTML = `${icon(rec.playing ? "pause" : "play", 18)}<span>${rec.playing ? "Jeda" : "Putar ulang"}</span>`;
-  playBtn.disabled = !rec.hasClip || recording || state.submission?.inFlight;
-  fileInput.disabled = recording || rec.starting || frozen || !beforeDeadline || rec.hasClip;
+  playBtn.disabled = !rec.hasClip || recording || processing || state.submission?.inFlight;
+  fileInput.disabled = recording || processing || rec.starting || frozen || !beforeDeadline || rec.hasClip;
   $("#upload-label").setAttribute("aria-disabled", String(fileInput.disabled));
-  newChallenge.hidden = Boolean(state.submission) || (!issuing && beforeDeadline && !rec.hasClip) || recording || rec.starting;
+  newChallenge.hidden = Boolean(state.submission) || (!issuing && beforeDeadline && !rec.hasClip) || recording || processing || rec.starting;
   newChallenge.disabled = issuing;
 
-  $("#clock").textContent = formatClock(recording ? rec.elapsedMs : rec.durationMs);
-  if (recording) drawWave(wave, rec.liveLevels, { live: true, color: "#B42318" });
-  else drawWave(wave, rec.peaks, { progress: rec.playing ? rec.playProgress : null });
+  if (recording) renderRecordingProgress();
+  else {
+    $("#clock").textContent = formatClock(processing && !rec.hasClip ? rec.elapsedMs : rec.durationMs);
+    drawWave(wave, rec.peaks, { progress: rec.playing ? rec.playProgress : null });
+  }
 
   submitBtn.disabled = state.submission ? state.submission.inFlight : !rec.accepted || issuing || !beforeDeadline;
   if (!state.submission?.inFlight) {
     submitBtn.querySelector("span").textContent = state.submission ? "Kirim ulang" : "Kirim untuk verifikasi";
   }
   renderCheckPanel();
+}
+
+function renderRecordingProgress() {
+  if (state.step !== 2) return;
+  $("#clock").textContent = formatClock(rec.elapsedMs);
+  drawWave(wave, rec.liveLevels, { live: true, color: "#B42318" });
 }
 
 function renderCheckPanel() {
@@ -405,6 +416,9 @@ function renderCheckPanel() {
       break;
     case "recording":
       panel.innerHTML = big("bad", `<span class="rec-dot" style="width:20px;height:20px;animation:pulse 1s infinite"></span>`, "Merekam…", "Tekan Berhenti setelah selesai berbicara.");
+      break;
+    case "processing":
+      panel.innerHTML = big("idle", spinner, "Memproses rekaman", "Menyiapkan audio sebelum pemeriksaan kualitas.");
       break;
     case "checking":
       panel.innerHTML = big("idle", spinner, "Memeriksa rekaman…", "Server sedang memeriksa kualitas audio.");
@@ -432,7 +446,7 @@ function renderCheckPanel() {
 }
 
 function beginAnotherChallenge() {
-  if (issuing || state.submission || rec.phase === "recording" || rec.starting) return;
+  if (issuing || state.submission || rec.phase === "recording" || rec.phase === "processing" || rec.starting) return;
   if (state.challenge || state.result) clearAttempt();
   if (state.step !== 2) goStep(2);
   issueChallenge();

@@ -3,6 +3,7 @@
 import io
 import json
 import os
+import re
 import unittest
 import wave
 from collections import defaultdict, deque
@@ -33,7 +34,7 @@ SESSIONS = [
 ]
 ENROLLMENT_PROMPTS = [
     {"code": "K01", "template": "Nama saya {name}, nomor induk mahasiswa saya {nim}."},
-    {"code": "K02", "template": "Panduan kalimat dari server."},
+    {"code": "K02", "template": "Saya mengikuti perkuliahan dan hadir di kelas hari ini."},
     {"code": "K03", "template": "Satu, dua, tiga, empat, lima, enam, tujuh, delapan, sembilan, sepuluh."},
 ]
 
@@ -132,6 +133,9 @@ class SpokenChallengeBrowserTests(unittest.TestCase):
         self.expires = "2099-04-01T01:12:00Z"
         self.server_now = NOW
         self.prompt_failures = 0
+        self.quality_requests = []
+        self.quality_responses = deque()
+        self.enrollment_prompts = ENROLLMENT_PROMPTS
 
     def api(self, route):
         request = route.request
@@ -143,13 +147,15 @@ class SpokenChallengeBrowserTests(unittest.TestCase):
         if path == "/sessions":
             return success(route, {"items": SESSIONS, "next_offset": None, "server_now": self.server_now})
         if path == "/audio/quality":
-            self.assertIn("audio", multipart(request))
+            self.quality_requests.append(multipart(request)["audio"])
+            if self.quality_responses:
+                return self.quality_responses.popleft()(route)
             return success(route, {"accepted": True, "duration_ms": 3000, "issues": []})
         if path == "/enrollments/prompts":
             if self.prompt_failures:
                 self.prompt_failures -= 1
                 return failure(route, 503, "SERVICE_UNAVAILABLE")
-            return success(route, {"slots": ENROLLMENT_PROMPTS})
+            return success(route, {"slots": self.enrollment_prompts})
         if path.endswith("/spoken-challenges"):
             key = request.headers["idempotency-key"]
             self.issue_requests.append((path, key, request.post_data_json))
@@ -354,6 +360,7 @@ class SpokenChallengeBrowserTests(unittest.TestCase):
             success(route, {"student": STUDENTS[0]}, 201)
 
         self.extra_api = enroll
+        self.watch_recordings()
         self.page.goto(f"{self.url}/daftar-suara.html")
         self.page.locator("#nama").fill(STUDENTS[0]["name"])
         self.page.locator("#nim").fill(STUDENTS[0]["nim"])
@@ -361,9 +368,15 @@ class SpokenChallengeBrowserTests(unittest.TestCase):
         self.page.get_by_role("button", name="Rekam", exact=True).first.click()
         stop = self.page.get_by_role("button", name="Berhenti")
         expect(stop).to_be_visible()
-        # Wait for a MediaRecorder chunk from Chromium's synthetic microphone.
+        # Keep the pointer down across waveform updates. The stop control must stay in place.
+        label = stop.locator("span").element_handle()
+        label.hover()
+        self.page.mouse.down()
         expect(self.page.locator('[data-role="msg"]').first).to_contain_text("Merekam 00:01")
-        stop.click()
+        self.assertTrue(label.evaluate("element => element.isConnected"))
+        self.page.mouse.up()
+        expect(self.page.locator("#done-count")).to_have_text("1")
+        self.assert_recording_finalized(0, self.quality_requests[0])
         uploads = self.page.locator("input[type=file]")
         uploads.nth(1).set_input_files(audio_file())
         uploads.nth(2).set_input_files(audio_file())
@@ -379,10 +392,11 @@ class SpokenChallengeBrowserTests(unittest.TestCase):
         self.page.locator("#nama").fill(STUDENTS[0]["name"])
         self.page.locator("#nim").fill(STUDENTS[0]["nim"])
         self.page.locator("#consent").check()
-        expect(self.page.locator('[data-role="sentence"]').nth(1)).to_contain_text("Panduan kalimat dari server.")
+        expect(self.page.locator('[data-role="sentence"]').nth(1)).to_have_text(f'“{self.enrollment_prompts[1]["template"]}”')
 
     def test_enrollment_prompt_retry_and_identity_change_keep_other_clips(self):
         self.prompt_failures = 1
+        self.enrollment_prompts = [ENROLLMENT_PROMPTS[0], {"code": "K02", "template": "Panduan dari server."}, ENROLLMENT_PROMPTS[2]]
         self.page.goto(f"{self.url}/daftar-suara.html")
         first_slot = self.page.locator(".slot").first
         expect(first_slot.locator('[data-role="rec"]')).to_be_disabled()
@@ -437,6 +451,114 @@ class SpokenChallengeBrowserTests(unittest.TestCase):
         self.assertEqual({k: v for k, v in first_form.items() if k != "audio_2"},
                          {k: v for k, v in new_form.items() if k != "audio_2"})
         self.assertEqual(attempts[1:], [attempts[1]] * 4)
+
+    def watch_recordings(self):
+        self.page.add_init_script("""(() => {
+            window.recordings = [];
+            const start = MediaRecorder.prototype.start;
+            const stop = MediaRecorder.prototype.stop;
+            MediaRecorder.prototype.start = function (...args) {
+                const run = { tracks: this.stream.getTracks(), stopCalls: 0, events: [] };
+                window.recordings.push(run);
+                this.recordingProbe = run;
+                this.addEventListener("dataavailable", event => run.events.push(event.data.size));
+                this.addEventListener("stop", () => run.events.push("stop"));
+                return start.apply(this, args);
+            };
+            MediaRecorder.prototype.stop = function () {
+                this.recordingProbe.stopCalls++;
+                return stop.call(this);
+            };
+        })();""")
+
+    def assert_recording_finalized(self, index, audio):
+        run = self.page.evaluate("""index => {
+            const { tracks, stopCalls, events } = window.recordings[index];
+            return { tracks: tracks.map(track => track.readyState), stopCalls, events };
+        }""", index)
+        self.assertEqual(run["stopCalls"], 1)
+        self.assertEqual(run["events"][-1], "stop")
+        self.assertEqual(run["events"].count("stop"), 1)
+        self.assertEqual(run["tracks"], ["ended"])
+        self.assertEqual(sum(run["events"][:-1]), len(audio))
+
+    def test_enrollment_fast_stop_shows_processing_before_native_events(self):
+        self.watch_recordings()
+        self.page.goto(f"{self.url}/daftar-suara.html")
+        self.fill_enrollment_identity()
+        slot = self.page.locator(".slot").first
+        slot.evaluate("""slot => {
+            const button = slot.querySelector('[data-role="rec"]');
+            const message = slot.querySelector('[data-role="msg"]');
+            const observer = new MutationObserver(() => {
+                if (button.textContent !== "Berhenti") return;
+                observer.disconnect();
+                button.click();
+                button.click();
+                const run = window.recordings[0];
+                window.quickStop = { message: message.textContent, disabled: button.disabled, events: [...run.events] };
+            });
+            observer.observe(button, { childList: true });
+            button.click();
+        }""")
+        immediate = self.page.wait_for_function("window.quickStop").json_value()
+        self.assertEqual(immediate, {"message": "Memproses rekaman", "disabled": True, "events": []})
+        expect(slot.locator('[data-role="msg"]')).to_have_text(
+            re.compile("Kualitas lolos|Rekaman kosong"),
+        )
+        self.assert_recording_finalized(0, self.quality_requests[0] if self.quality_requests else b"")
+        self.assertLessEqual(len(self.quality_requests), 1)
+
+    def test_enrollment_automatic_stop_at_duration_limit(self):
+        self.watch_recordings()
+        self.page.clock.install()
+        self.page.goto(f"{self.url}/daftar-suara.html")
+        self.fill_enrollment_identity()
+        self.page.get_by_role("button", name="Rekam", exact=True).first.click()
+        expect(self.page.get_by_role("button", name="Berhenti")).to_be_visible()
+        self.page.wait_for_function("window.recordings[0].events.some(size => size > 0)")
+        self.page.clock.fast_forward(30_000)
+        expect(self.page.locator("#done-count")).to_have_text("1")
+        self.assertEqual(len(self.quality_requests), 1)
+        self.assert_recording_finalized(0, self.quality_requests[0])
+
+    def test_enrollment_rerecord_discards_old_events_and_quality(self):
+        held = []
+        self.quality_responses.append(held.append)
+        self.watch_recordings()
+        self.page.goto(f"{self.url}/daftar-suara.html")
+        self.fill_enrollment_identity()
+        slot = self.page.locator(".slot").first
+        button = slot.locator('[data-role="rec"]')
+
+        button.click()
+        expect(button).to_have_text("Berhenti")
+        self.page.wait_for_function("window.recordings[0].events.some(size => size > 0)")
+        # Changing identity resets the slot before the queued final data and stop events.
+        slot.evaluate("""slot => {
+            slot.querySelector('[data-role="rec"]').click();
+            const input = document.querySelector("#nama");
+            input.value = "Nama Uji Baru";
+            input.dispatchEvent(new Event("input", { bubbles: true }));
+        }""")
+        self.page.wait_for_function('window.recordings[0].events.includes("stop")')
+        expect(slot.locator('[data-role="msg"]')).to_have_text("Belum ada rekaman")
+        self.assertEqual(self.quality_requests, [])
+
+        for index in range(1, 4):
+            (button if index == 1 else slot.locator('[data-role="redo"]')).click()
+            expect(button).to_have_text("Berhenti")
+            self.page.wait_for_function("index => window.recordings[index].events.some(size => size > 0)", arg=index)
+            with self.page.expect_request("**/audio/quality") as quality:
+                button.click()
+            self.assert_recording_finalized(index, multipart(quality.value)["audio"])
+            if index == 1:
+                expect(slot.locator('[data-role="msg"]')).to_have_text("Memeriksa kualitas…")
+            else:
+                expect(slot.locator('[data-role="msg"]')).to_contain_text("Kualitas lolos")
+        success(held[0], {"accepted": False, "duration_ms": 900, "issues": ["CLIPPING"]})
+        expect(slot.locator('[data-role="msg"]')).to_contain_text("Kualitas lolos")
+        self.assertEqual(len(self.quality_requests), 3)
 
     def test_lecturer_history_correction_csv_and_sse_refetch(self):
         report_path = f'/admin/sessions/{SESSIONS[0]["id"]}/report'

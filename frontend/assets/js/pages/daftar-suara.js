@@ -65,7 +65,11 @@ slots = SLOTS.map((def, index) => {
   $("#slots").appendChild(el);
   const q = (role) => el.querySelector(`[data-role="${role}"]`);
   const ui = { el, pill: q("pill"), sentence: q("sentence"), rec: q("rec"), file: q("file"), play: q("play"), redo: q("redo"), wave: q("wave"), msg: q("msg") };
-  const rec = new ClipRecorder({ name: def.code.toLowerCase(), onChange: () => renderSlot(def, ui, rec) });
+  const rec = new ClipRecorder({
+    name: def.code.toLowerCase(),
+    onChange: () => renderSlot(def, ui, rec),
+    onProgress: () => renderRecordingProgress(ui, rec),
+  });
 
   ui.rec.addEventListener("click", () => (rec.phase === "recording" ? rec.stop() : rec.start()));
   ui.redo.addEventListener("click", () => rec.start());
@@ -86,20 +90,27 @@ hydrateIcons();
 function renderSlot(def, ui, rec) {
   ui.sentence.textContent = promptText(def.code);
   const recording = rec.phase === "recording";
+  const processing = rec.phase === "processing";
   const blocked = submitting || Boolean(pending) || !prompts.has(def.code) || (def.code === "K01" && !(validName() && validNim()));
-  ui.rec.innerHTML = recording ? `${icon("stop", 16)}<span>Berhenti</span>` : `<span class="rec-dot"></span><span>Rekam</span>`;
+  const mode = recording ? "stop" : processing ? "processing" : "record";
+  if (ui.rec.dataset.mode !== mode) {
+    ui.rec.dataset.mode = mode;
+    ui.rec.innerHTML = recording ? `${icon("stop", 16)}<span>Berhenti</span>`
+      : processing ? "<span>Memproses…</span>" : '<span class="rec-dot"></span><span>Rekam</span>';
+  }
   ui.rec.className = recording ? "btn btn-md btn-danger-outline" : "btn btn-md btn-primary";
-  ui.rec.hidden = rec.hasClip && !recording && rec.phase !== "error";
-  ui.rec.disabled = blocked || rec.starting;
-  ui.play.disabled = !rec.hasClip || recording || submitting;
+  ui.rec.hidden = rec.hasClip && !recording && !processing && rec.phase !== "error";
+  ui.rec.disabled = !recording && (blocked || rec.starting || processing);
+  ui.play.disabled = !rec.hasClip || recording || processing || submitting;
   ui.play.innerHTML = `${icon(rec.playing ? "pause" : "play", 18)}<span>${rec.playing ? "Jeda" : "Putar ulang"}</span>`;
-  ui.redo.disabled = !rec.hasClip || recording || blocked || rec.starting;
-  ui.file.disabled = recording || blocked || rec.starting;
+  ui.redo.disabled = !rec.hasClip || recording || processing || blocked || rec.starting;
+  ui.file.disabled = recording || processing || blocked || rec.starting;
   ui.file.closest("label").setAttribute("aria-disabled", String(ui.file.disabled));
 
   const pills = {
     empty: ["Menunggu", "badge-warn"],
     recording: ["Merekam", "badge-danger"],
+    processing: ["Memproses", "badge-info"],
     checking: ["Memeriksa", "badge-info"],
     accepted: ["Kualitas lolos", "badge-ok"],
     rejected: ["Perlu rekam ulang", "badge-danger"],
@@ -110,8 +121,7 @@ function renderSlot(def, ui, rec) {
   ui.pill.className = `badge ${pillCls}`;
 
   ui.wave.hidden = !(recording || rec.hasClip);
-  if (recording) drawWave(ui.wave, rec.liveLevels, { live: true, color: "#B42318", bar: 3, gap: 3, minH: 3 });
-  else if (rec.hasClip) drawWave(ui.wave, rec.peaks, { progress: rec.playing ? rec.playProgress : null, bar: 3, gap: 3, minH: 3 });
+  if (!recording && rec.hasClip) drawWave(ui.wave, rec.peaks, { progress: rec.playing ? rec.playProgress : null, bar: 3, gap: 3, minH: 3 });
 
   let msg = "";
   let cls = "msg";
@@ -121,7 +131,10 @@ function renderSlot(def, ui, rec) {
       break;
     case "recording":
       cls += " live";
-      msg = `<span class="rec-dot"></span>Merekam ${formatClock(rec.elapsedMs)} / 00:30`;
+      msg = '<span class="rec-dot"></span><span data-role="elapsed"></span>';
+      break;
+    case "processing":
+      msg = "Memproses rekaman";
       break;
     case "checking":
       msg = `<span class="spinner" style="width:14px;height:14px;border:2px solid currentColor;border-right-color:transparent;border-radius:999px;animation:spin .8s linear infinite"></span>Memeriksa kualitas…`;
@@ -141,7 +154,15 @@ function renderSlot(def, ui, rec) {
   }
   ui.msg.className = cls;
   ui.msg.innerHTML = msg;
+  if (recording) renderRecordingProgress(ui, rec);
   updateForm();
+}
+
+function renderRecordingProgress(ui, rec) {
+  const elapsed = ui.msg.querySelector('[data-role="elapsed"]');
+  const text = `Merekam ${formatClock(rec.elapsedMs)} / 00:30`;
+  if (elapsed && elapsed.textContent !== text) elapsed.textContent = text;
+  drawWave(ui.wave, rec.liveLevels, { live: true, color: "#B42318", bar: 3, gap: 3, minH: 3 });
 }
 
 function validName() {

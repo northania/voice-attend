@@ -5,6 +5,7 @@
 // State (phase):
 //   empty      belum ada klip
 //   recording  sedang merekam
+//   processing menunggu data akhir atau menyiapkan klip
 //   checking   klip ada, sedang dicek server
 //   accepted   lolos kualitas (quality.accepted = true)
 //   rejected   tidak lolos (quality.issues berisi alasan)
@@ -53,16 +54,19 @@ function micErrorText(err) {
 async function decodePeaks(file) {
   const Ctx = window.AudioContext || window.webkitAudioContext;
   if (!Ctx) return null;
-  const ctx = new Ctx();
+  let ctx;
   try {
+    ctx = new Ctx();
     const buf = await ctx.decodeAudioData(await file.arrayBuffer());
     const data = buf.getChannelData(0);
     const size = Math.max(1, Math.floor(data.length / PEAK_COUNT));
     const peaks = [];
     let max = 0;
+    // The waveform is a preview. Bound the synchronous work on the UI thread.
+    const stride = Math.ceil(size / 256);
     for (let i = 0; i < PEAK_COUNT; i++) {
       let p = 0;
-      for (let j = i * size; j < Math.min(data.length, (i + 1) * size); j++) p = Math.max(p, Math.abs(data[j]));
+      for (let j = i * size; j < Math.min(data.length, (i + 1) * size); j += stride) p = Math.max(p, Math.abs(data[j]));
       peaks.push(p);
       max = Math.max(max, p);
     }
@@ -70,7 +74,7 @@ async function decodePeaks(file) {
   } catch {
     return null;
   } finally {
-    ctx.close?.();
+    ctx?.close().catch(() => {});
   }
 }
 
@@ -85,10 +89,12 @@ function resample(levels, n = PEAK_COUNT) {
 export class ClipRecorder {
   /**
    * @param {object} o  name: awalan nama file; onChange(recorder): dipanggil setiap state berubah
+   * onProgress(recorder): memperbarui visual saat merekam
    */
-  constructor({ name = "rekaman", onChange = () => {} } = {}) {
+  constructor({ name = "rekaman", onChange = () => {}, onProgress = onChange } = {}) {
     this.name = name;
     this.onChange = onChange;
+    this.onProgress = onProgress;
     this.phase = "empty";
     this.clip = null; // File yang akan dikirim
     this.clipId = 0; // berubah setiap klip baru (untuk Idempotency-Key & membuang respons lama)
@@ -118,7 +124,7 @@ export class ClipRecorder {
     return this.phase === "accepted";
   }
   get busy() {
-    return this.phase === "recording" || this.phase === "checking";
+    return this.starting || ["recording", "processing", "checking"].includes(this.phase);
   }
   get issuesText() {
     return (this.quality?.issues || []).map(issueText);
@@ -134,7 +140,7 @@ export class ClipRecorder {
   }
 
   async start() {
-    if (this.phase === "recording" || this.starting) return;
+    if (this.phase === "recording" || this.phase === "processing" || this.starting) return;
     if (!canRecord()) {
       this.phase = "error";
       this.error = "Browser ini tidak mendukung perekaman. Gunakan Unggah audio.";
@@ -160,80 +166,134 @@ export class ClipRecorder {
     }
     this.starting = false;
     const mime = pickMime();
-    let mr;
+    const capture = { stream, listeners: new AbortController(), chunks: [] };
+    this.capture = capture;
     try {
-      mr = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
+      try {
+        capture.recorder = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
+      } catch {
+        capture.recorder = new MediaRecorder(stream);
+      }
+      const recorder = capture.recorder;
+      const { signal } = capture.listeners;
+      recorder.addEventListener("dataavailable", (event) => {
+        if (event.data?.size) capture.chunks.push(event.data);
+      }, { signal });
+      recorder.addEventListener("stop", () => this.finishRecording(capture), { once: true, signal });
+      recorder.addEventListener("error", () => this.failRecording(capture), { once: true, signal });
+      recorder.start(250);
     } catch {
-      mr = new MediaRecorder(stream);
+      this.failRecording(capture);
+      return;
     }
-    const chunks = [];
-    this.mr = mr;
-    this.stream = stream;
-    this.liveLevels = [];
-    this.elapsedMs = 0;
+    capture.startedAt = performance.now();
     this.phase = "recording";
-    this.error = "";
+    capture.deadline = setTimeout(() => {
+      if (this.capture === capture) this.stop();
+    }, MAX_CLIP_MS);
+    capture.timer = setInterval(() => {
+      if (this.capture !== capture || this.phase !== "recording") return;
+      this.elapsedMs = performance.now() - capture.startedAt;
+      this.onProgress(this);
+    }, 200);
+    this.monitorRecording(capture);
+    this._emit();
+  }
 
-    // Level suara langsung untuk animasi gelombang.
+  monitorRecording(capture) {
     const Ctx = window.AudioContext || window.webkitAudioContext;
-    if (Ctx) {
-      this.ctx = new Ctx();
-      const analyser = this.ctx.createAnalyser();
+    if (!Ctx) return;
+    try {
+      capture.context = new Ctx();
+      const analyser = capture.context.createAnalyser();
       analyser.fftSize = 1024;
-      this.ctx.createMediaStreamSource(stream).connect(analyser);
+      capture.context.createMediaStreamSource(capture.stream).connect(analyser);
       const buf = new Float32Array(analyser.fftSize);
       let last = 0;
       const tick = (t) => {
-        if (this.phase !== "recording") return;
+        if (this.capture !== capture || this.phase !== "recording") return;
         if (t - last > 60) {
           last = t;
           analyser.getFloatTimeDomainData(buf);
           let sum = 0;
           for (const v of buf) sum += v * v;
           this.liveLevels.push(Math.min(1, Math.sqrt(sum / buf.length) * 4));
-          this._emit();
+          this.onProgress(this);
         }
-        this.raf = requestAnimationFrame(tick);
+        capture.raf = requestAnimationFrame(tick);
       };
-      this.raf = requestAnimationFrame(tick);
+      capture.raf = requestAnimationFrame(tick);
+    } catch {
+      // A failed waveform preview must not interrupt audio capture.
+      capture.context?.close().catch(() => {});
+      capture.context = null;
     }
-
-    const startedAt = performance.now();
-    this.timer = setInterval(() => {
-      this.elapsedMs = performance.now() - startedAt;
-      if (this.elapsedMs >= MAX_CLIP_MS) this.stop();
-      this._emit();
-    }, 200);
-
-    mr.addEventListener("dataavailable", (e) => e.data?.size && chunks.push(e.data));
-    mr.addEventListener("stop", () => {
-      if (this.mr !== mr) return;
-      this.releaseRecording();
-      const type = mr.mimeType || mime || "audio/webm";
-      const blob = new Blob(chunks, { type });
-      const file = new File([blob], `${this.name}-${Date.now()}.${extensionFor(type)}`, { type });
-      this.setClip(file, { fallbackLevels: this.liveLevels, fallbackMs: this.elapsedMs });
-    });
-    mr.start(250);
-    this._emit();
   }
 
   stop() {
-    if (this.mr && this.mr.state !== "inactive") this.mr.stop();
+    const capture = this.capture;
+    if (!capture || this.phase !== "recording") return;
+    this.phase = "processing";
+    this.elapsedMs = performance.now() - capture.startedAt;
+    this.stopProgress(capture);
+    try {
+      // An inactive recorder may already have its final events queued.
+      if (capture.recorder.state !== "inactive") capture.recorder.stop();
+    } catch {
+      this.failRecording(capture);
+      return;
+    }
+    this._emit();
   }
 
-  releaseRecording() {
-    clearInterval(this.timer);
-    cancelAnimationFrame(this.raf);
-    this.stream?.getTracks().forEach((track) => track.stop());
-    this.ctx?.close?.();
-    this.ctx = null;
-    this.mr = null;
-    this.stream = null;
+  finishRecording(capture) {
+    if (this.capture !== capture) return;
+    const fallbackMs = this.phase === "recording" ? performance.now() - capture.startedAt : this.elapsedMs;
+    this.releaseRecording(capture);
+    // MediaRecorder dispatches the final dataavailable before stop.
+    const type = capture.recorder.mimeType || capture.chunks[0]?.type || "audio/webm";
+    const file = new File(capture.chunks, `${this.name}-${Date.now()}.${extensionFor(type)}`, { type });
+    this.setClip(file, { fallbackLevels: this.liveLevels, fallbackMs });
+  }
+
+  stopProgress(capture) {
+    clearTimeout(capture.deadline);
+    clearInterval(capture.timer);
+    cancelAnimationFrame(capture.raf);
+  }
+
+  releaseRecording(capture) {
+    this.capture = null;
+    capture.listeners.abort();
+    this.stopProgress(capture);
+    capture.stream.getTracks().forEach((track) => track.stop());
+    capture.context?.close().catch(() => {});
+  }
+
+  failRecording(capture) {
+    if (this.capture !== capture) return;
+    this.releaseRecording(capture);
+    this.phase = "error";
+    this.error = "Rekaman tidak dapat diselesaikan. Coba rekam ulang.";
+    this._emit();
+  }
+
+  discardRecording() {
+    const capture = this.capture;
+    if (!capture) return;
+    capture.listeners.abort();
+    try {
+      if (capture.recorder && capture.recorder.state !== "inactive") capture.recorder.stop();
+    } catch {
+      // Releasing the microphone below also ends an abandoned capture.
+    } finally {
+      this.releaseRecording(capture);
+    }
   }
 
   /** Klip dari rekaman atau file unggahan. */
   async setClip(file, { fallbackLevels = [], fallbackMs = 0 } = {}) {
+    this.discardRecording();
     const id = ++clipCounter;
     this.clipId = id;
     this.starting = false;
@@ -258,7 +318,7 @@ export class ClipRecorder {
     this.audio.src = this.url;
     this.peaks = resample(fallbackLevels);
     this.durationMs = Math.round(fallbackMs);
-    this.phase = "checking";
+    this.phase = "processing";
     this._emit();
 
     const decoded = await decodePeaks(file);
@@ -267,7 +327,6 @@ export class ClipRecorder {
       this.peaks = decoded.peaks;
       this.durationMs = decoded.durationMs || this.durationMs;
     }
-    this._emit();
     await this.checkQuality();
   }
 
@@ -300,14 +359,16 @@ export class ClipRecorder {
     if (this.playing) {
       this.audio.pause();
     } else {
+      const id = this.clipId;
       this.audio.currentTime = 0;
-      this.audio.play().then(() => this._setPlaying(true)).catch(() => {});
+      this.audio.play().then(() => {
+        if (this.clipId === id) this._setPlaying(true);
+      }).catch(() => {});
     }
   }
 
   reset({ silent = false } = {}) {
-    this.stop();
-    this.releaseRecording();
+    this.discardRecording();
     this.starting = false;
     this.audio.pause();
     if (this.url) URL.revokeObjectURL(this.url);
@@ -339,14 +400,14 @@ export function drawWave(canvas, levels, { live = false, progress = null, color 
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, w, h);
   const count = Math.max(1, Math.floor((w + gap) / (bar + gap)));
+  const liveData = live && levels.length > count ? levels.slice(-count) : levels;
   for (let i = 0; i < count; i++) {
     let v = 0;
     let filled = false;
     if (live) {
       // Rekaman berjalan: batang terisi dari kiri, bergeser bila sudah penuh.
-      const data = levels.length > count ? levels.slice(-count) : levels;
-      if (i < data.length) {
-        v = data[i];
+      if (i < liveData.length) {
+        v = liveData[i];
         filled = true;
       }
     } else if (levels.length) {
