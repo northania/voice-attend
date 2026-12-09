@@ -43,7 +43,7 @@ class STTServiceTests(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(entered.is_set())
                 self.assertEqual(failure.exception.body["error_code"], "STT_UNAVAILABLE")
                 with self.assertRaises(APIError) as busy:
-                    await service.code(object())
+                    await service.transcribe(object())
                 self.assertEqual(busy.exception.body["error_code"], "STT_BUSY")
             finally:
                 release.set()

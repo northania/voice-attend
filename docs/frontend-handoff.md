@@ -97,7 +97,7 @@ Urutan integrasi yang disarankan.
 | Halaman | Endpoint dan hasil |
 | --- | --- |
 | 01 Beranda | Opsional `GET /health` atau `GET /health/live`. Deep Learning dan R.501 adalah teks tetap. |
-| 02a Daftar suara | `POST /audio/quality` per slot K01–K03 (200), lalu `POST /enrollments` (201). Tampilkan kualitas per slot dan tunggu konfirmasi 201 sebelum menganggap profil tersedia. |
+| 02a Daftar suara | `GET /enrollments/prompts`, `POST /audio/quality` per slot K01–K03, lalu `POST /enrollments`. Tampilkan kualitas dan alasan kegagalan ucapan per slot. Setelah 503, retry payload dan key yang sama. Konfirmasi profil hanya setelah 201. |
 | 02b Mulai absensi | `GET /students?q=…&limit=50&offset=0`, `GET /sessions?status=active`, `GET /sessions/{session_id}` (masing-masing 200) dan `GET /events`. Simpan UUID dari hasil pilihan. Pertahankan pilihan yang masih valid setelah refetch. |
 | 03 Rekam suara | Baca detail sesi, panggil `POST /sessions/{session_id}/spoken-challenges` (201), tampilkan enam digit dan countdown, rekam, cek `POST /audio/quality` bila perlu, lalu `POST /sessions/{session_id}/verifications` (200 setelah hasil difinalisasi). |
 | 04 Hasil verifikasi | Gunakan respons submit di memori bersama identitas dan sesi yang sudah dipilih. Aksi peserta berikutnya menghapus pilihan, Blob dan hasil sebelumnya. |

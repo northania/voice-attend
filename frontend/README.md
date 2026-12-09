@@ -27,7 +27,7 @@ Alamat API diatur di [`assets/js/config.js`](assets/js/config.js). Defaultnya ho
 | File | Halaman desain | Endpoint |
 | --- | --- | --- |
 | `index.html` | 01 Beranda | `GET /health/live` (indikator saja) |
-| `daftar-suara.html` | 02a Daftar suara | `POST /audio/quality` per slot, `POST /enrollments` |
+| `daftar-suara.html` | 02a Daftar suara | `GET /enrollments/prompts`, `POST /audio/quality` per slot, `POST /enrollments` |
 | `absen.html` | 02b Mulai absensi → 03 Rekam suara → 04 Hasil verifikasi | `GET /students`, `GET /sessions?status=active`, `GET /sessions/{id}`, `GET /events`, `POST /sessions/{id}/spoken-challenges`, `POST /audio/quality`, `POST /sessions/{id}/verifications` |
 | `akses-dosen.html` | 05 Akses dosen | `GET/POST /admin/access` |
 | `panel-dosen.html` | 06 Panel dosen | `GET /sessions`, `GET /admin/sessions/{id}/report(/{student_id})`, `POST .../corrections`, `POST .../close`, `GET .../report.csv`, `GET /admin/events`, `DELETE /admin/access` |

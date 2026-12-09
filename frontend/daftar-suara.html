@@ -53,13 +53,14 @@
         </div>
 
         <div class="spread">
-          <p class="row" style="gap:8px"><span data-icon="info" style="color:var(--primary);display:flex"></span>Rekam tiga kalimat. Durasi setiap rekaman 2–30 detik.</p>
+          <p class="row" style="gap:8px"><span data-icon="info" style="color:var(--primary);display:flex"></span>Baca teks panduan di tiap slot. Durasi setiap rekaman 2–30 detik.</p>
           <div class="row small muted">
-            <span><strong style="color:var(--ink)" id="done-count">0</strong> dari 3 diterima</span>
+            <span><strong style="color:var(--ink)" id="done-count">0</strong> dari 3 siap dikirim</span>
             <span class="progress" aria-hidden="true"><span id="progress-bar" style="width:0%"></span></span>
           </div>
         </div>
 
+        <div id="prompts-alert" role="status" hidden></div>
         <div class="stack" style="gap:16px" id="slots"></div>
 
         <label class="check" for="consent">

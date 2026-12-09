@@ -1,6 +1,6 @@
-// 02a · Daftar suara — POST /audio/quality per slot (lewat ClipRecorder), lalu POST /enrollments.
-import { request, errorMessage, withRetry, IdempotentAction, issueText } from "../api.js";
-import { CONSENT_TEXT, CONSENT_VERSION, COURSE } from "../config.js";
+// 02a · Daftar suara: panduan backend, cek kualitas per slot, lalu validasi ucapan saat submit.
+import { ApiError, request, errorMessage, withRetry, IdempotentAction } from "../api.js";
+import { CONSENT_TEXT, CONSENT_VERSION } from "../config.js";
 import { ClipRecorder, drawWave, formatClock } from "../recorder.js";
 import { renderHeader, hydrateIcons, icon, esc, $, setAlert, setBusy } from "../ui.js";
 
@@ -12,17 +12,27 @@ const nimInput = $("#nim");
 const consent = $("#consent");
 const submitBtn = $("#submit");
 const alertBox = $("#form-alert");
+const promptsAlert = $("#prompts-alert");
 $("#consent-text").textContent = CONSENT_TEXT;
 
 const SLOTS = [
-  { code: "K01", title: "Identitas", sentence: () => `Nama saya ${nameInput.value.trim() || "[nama lengkap]"}, nomor induk mahasiswa saya ${nimInput.value.trim() || "[NIM]"}.` },
-  { code: "K02", title: "Kalimat mata kuliah", sentence: () => `Saya mengikuti mata kuliah ${COURSE} dan hadir di kelas hari ini.` },
-  { code: "K03", title: "Angka", sentence: () => "Satu, dua, tiga, empat, lima, enam, tujuh, delapan, sembilan, sepuluh." },
+  { code: "K01", title: "Identitas" },
+  { code: "K02", title: "Kalimat mata kuliah" },
+  { code: "K03", title: "Angka" },
 ];
 
 const action = new IdempotentAction();
+let prompts = new Map();
+let pending = null;
 let submitting = false;
 let slots = null;
+
+function promptText(code) {
+  const template = prompts.get(code);
+  if (!template) return "Teks panduan belum tersedia.";
+  const fields = { name: nameInput.value.trim() || "[nama lengkap]", nim: [...nimInput.value.trim()].join(" ") || "[NIM]" };
+  return `“${template.replace(/\{(name|nim)\}/g, (_, field) => fields[field])}”`;
+}
 
 slots = SLOTS.map((def, index) => {
   const el = document.createElement("section");
@@ -36,6 +46,7 @@ slots = SLOTS.map((def, index) => {
         <span class="badge badge-warn" data-role="pill">Menunggu</span>
       </div>
       <p class="sentence" data-role="sentence"></p>
+      ${def.code === "K01" ? '<p class="small muted">Isi nama dan NIM sebelum merekam. Baca NIM digit per digit, termasuk nol awal.</p>' : ""}
     </div>
     <div class="slot-ctrl">
       <div class="rec-buttons">
@@ -73,23 +84,24 @@ slots = SLOTS.map((def, index) => {
 hydrateIcons();
 
 function renderSlot(def, ui, rec) {
-  ui.sentence.textContent = `“${def.sentence()}”`;
+  ui.sentence.textContent = promptText(def.code);
   const recording = rec.phase === "recording";
+  const blocked = submitting || Boolean(pending) || !prompts.has(def.code) || (def.code === "K01" && !(validName() && validNim()));
   ui.rec.innerHTML = recording ? `${icon("stop", 16)}<span>Berhenti</span>` : `<span class="rec-dot"></span><span>Rekam</span>`;
   ui.rec.className = recording ? "btn btn-md btn-danger-outline" : "btn btn-md btn-primary";
   ui.rec.hidden = rec.hasClip && !recording && rec.phase !== "error";
-  ui.rec.disabled = submitting;
+  ui.rec.disabled = blocked || rec.starting;
   ui.play.disabled = !rec.hasClip || recording || submitting;
   ui.play.innerHTML = `${icon(rec.playing ? "pause" : "play", 18)}<span>${rec.playing ? "Jeda" : "Putar ulang"}</span>`;
-  ui.redo.disabled = !rec.hasClip || recording || submitting;
-  ui.file.disabled = recording || submitting;
-  ui.file.closest("label").setAttribute("aria-disabled", String(recording || submitting));
+  ui.redo.disabled = !rec.hasClip || recording || blocked || rec.starting;
+  ui.file.disabled = recording || blocked || rec.starting;
+  ui.file.closest("label").setAttribute("aria-disabled", String(ui.file.disabled));
 
   const pills = {
     empty: ["Menunggu", "badge-warn"],
     recording: ["Merekam", "badge-danger"],
     checking: ["Memeriksa", "badge-info"],
-    accepted: ["Diterima", "badge-ok"],
+    accepted: ["Kualitas lolos", "badge-ok"],
     rejected: ["Perlu rekam ulang", "badge-danger"],
     error: ["Perlu tindakan", "badge-danger"],
   };
@@ -116,7 +128,7 @@ function renderSlot(def, ui, rec) {
       break;
     case "accepted":
       cls += " ok";
-      msg = `${icon("check", 16, 2.5)}Diterima · ${formatClock(rec.durationMs)}`;
+      msg = `${icon("check", 16, 2.5)}Kualitas lolos · ${formatClock(rec.durationMs)}`;
       break;
     case "rejected":
       cls += " bad";
@@ -134,7 +146,7 @@ function renderSlot(def, ui, rec) {
 
 function validName() {
   const v = nameInput.value.trim();
-  return v.length >= 1 && v.length <= 60;
+  return v.length <= 60 && /[\p{L}\p{N}]/u.test(v.normalize("NFKC"));
 }
 function validNim() {
   return /^[0-9]{10}$/.test(nimInput.value.trim());
@@ -157,19 +169,33 @@ function updateForm() {
   if (!validNim()) missing.push("NIM 10 digit");
   if (accepted < 3) missing.push(`${3 - accepted} rekaman`);
   if (!consent.checked) missing.push("persetujuan");
-  submitBtn.disabled = submitting || missing.length > 0;
-  $("#submit-hint").textContent = missing.length && !submitting ? `Lengkapi: ${missing.join(", ")}` : "";
+  for (const input of [nameInput, nimInput, consent]) input.disabled = submitting || Boolean(pending);
+  submitBtn.disabled = submitting || (!pending && (missing.length > 0 || prompts.size !== SLOTS.length));
+  if (!submitting) submitBtn.querySelector("span").textContent = pending ? "Coba simpan lagi" : "Simpan profil";
+  $("#submit-hint").textContent = missing.length && !submitting && !pending ? `Lengkapi: ${missing.join(", ")}` : "";
+}
+
+let identity = JSON.stringify([nameInput.value.trim(), nimInput.value.trim()]);
+
+function updateIdentityClip() {
+  const nextIdentity = JSON.stringify([nameInput.value.trim(), nimInput.value.trim()]);
+  const { def, ui, rec } = slots[0];
+  if (identity !== nextIdentity) {
+    identity = nextIdentity;
+    rec.reset({ silent: true });
+  }
+  renderSlot(def, ui, rec);
 }
 
 nameInput.addEventListener("input", () => {
   showFieldError(nameInput, "#nama-error", "");
-  slots[0] && renderSlot(slots[0].def, slots[0].ui, slots[0].rec);
+  updateIdentityClip();
 });
-nameInput.addEventListener("blur", () => nameInput.value && !validName() && showFieldError(nameInput, "#nama-error", "Nama 1–60 karakter."));
+nameInput.addEventListener("blur", () => nameInput.value && !validName() && showFieldError(nameInput, "#nama-error", "Nama maksimal 60 karakter dan harus memuat huruf atau angka."));
 nimInput.addEventListener("input", () => {
   nimInput.value = nimInput.value.replace(/\D/g, "").slice(0, 10);
   showFieldError(nimInput, "#nim-error", "");
-  slots[0] && renderSlot(slots[0].def, slots[0].ui, slots[0].rec);
+  updateIdentityClip();
 });
 nimInput.addEventListener("blur", () => nimInput.value && !validNim() && showFieldError(nimInput, "#nim-error", "NIM harus tepat 10 digit angka."));
 consent.addEventListener("change", updateForm);
@@ -178,24 +204,33 @@ form.addEventListener("submit", async (e) => {
   e.preventDefault();
   if (submitBtn.disabled || submitting) return;
   setAlert(alertBox, "");
-  const name = nameInput.value.trim();
-  const nim = nimInput.value.trim();
-  // Key sama selama nama, NIM, dan ketiga klip tidak berubah (aman untuk retry).
-  const key = action.keyFor([name, nim, ...slots.map((s) => s.rec.clipId)].join("|"));
-  const body = new FormData();
-  body.set("name", name);
-  body.set("nim", nim);
-  body.set("consent_accepted", "true");
-  body.set("consent_version", CONSENT_VERSION);
-  slots.forEach((s, i) => body.set(`audio_${i + 1}`, s.rec.clip, s.rec.clip.name));
+  if (!pending) {
+    const name = nameInput.value.trim();
+    const nim = nimInput.value.trim();
+    const key = action.keyFor(JSON.stringify([name, nim, ...slots.map((s) => s.rec.clipId)]));
+    const body = new FormData();
+    body.set("name", name);
+    body.set("nim", nim);
+    body.set("consent_accepted", "true");
+    body.set("consent_version", CONSENT_VERSION);
+    slots.forEach((s, i) => body.set(`audio_${i + 1}`, s.rec.clip, s.rec.clip.name));
+    pending = { key, body };
+  }
+  const { key, body } = pending;
 
   submitting = true;
-  setBusy(submitBtn, true, "Menyimpan profil…");
+  setBusy(submitBtn, true, "Memeriksa ucapan dan menyimpan…");
   slots.forEach((s) => renderSlot(s.def, s.ui, s.rec));
   try {
-    const data = await withRetry(() => request("/enrollments", { method: "POST", form: body, key }), {
+    const data = await withRetry(() => request("/enrollments", {
+      method: "POST", form: body, key, signal: AbortSignal.timeout(210_000),
+    }), {
       onWait: (ms) => setAlert(alertBox, `Server sibuk, mencoba lagi dalam ${Math.ceil(ms / 1000)} detik…`, "info"),
     });
+    if (!data?.student?.id || typeof data.student.name !== "string" || typeof data.student.nim !== "string") {
+      throw new ApiError({ status: 0, code: "INVALID_RESPONSE", message: "Konfirmasi pendaftaran belum dapat dibaca." });
+    }
+    pending = null;
     action.reset();
     slots.forEach((s) => s.rec.reset({ silent: true }));
     form.hidden = true;
@@ -203,6 +238,7 @@ form.addEventListener("submit", async (e) => {
     $("#done").hidden = false;
     window.scrollTo({ top: 0, behavior: "smooth" });
   } catch (err) {
+    if (!err?.retryable && !(err?.status >= 500)) pending = null;
     handleError(err);
   } finally {
     submitting = false;
@@ -221,27 +257,45 @@ function handleError(err) {
   if (code === "VALIDATION_ERROR" && err.details?.field) {
     const f = err.details.field;
     if (f === "nim") showFieldError(nimInput, "#nim-error", "NIM harus tepat 10 digit angka.");
-    if (f === "name") showFieldError(nameInput, "#nama-error", "Nama 1–60 karakter.");
+    if (f === "name") showFieldError(nameInput, "#nama-error", "Nama maksimal 60 karakter dan harus memuat huruf atau angka.");
   }
-  if (code === "AUDIO_QUALITY_FAILED" && err.details?.slots) {
-    // details.slots memetakan slot (mis. "audio_2" atau "2") ke daftar isu.
-    for (const [slotKey, issues] of Object.entries(err.details.slots)) {
-      const idx = Number(String(slotKey).replace(/\D/g, "")) - 1;
-      const s = slots[idx];
-      if (!s) continue;
-      s.rec.phase = "rejected";
-      s.rec.quality = { accepted: false, issues: Array.isArray(issues) ? issues : [] };
-      renderSlot(s.def, s.ui, s.rec);
+  const failedSlots = err.details?.slots;
+  if (["AUDIO_QUALITY_FAILED", "AUDIO_SPEECH_MISMATCH", "AUDIO_UNREADABLE", "AUDIO_FORMAT_UNSUPPORTED"].includes(code) && failedSlots) {
+    const failed = slots.filter(({ def }) => Object.hasOwn(failedSlots, def.code));
+    for (const { rec, def, ui } of failed) {
+      const issues = failedSlots[def.code];
+      rec.phase = "rejected";
+      rec.quality = { accepted: false, issues: Array.isArray(issues) ? issues : [] };
+      renderSlot(def, ui, rec);
     }
-    const names = Object.keys(err.details.slots).map((k) => SLOTS[Number(String(k).replace(/\D/g, "")) - 1]?.code).filter(Boolean);
-    return setAlert(alertBox, `Rekaman ${names.join(", ")} belum lolos pemeriksaan: ${Object.values(err.details.slots).flat().map(issueText).join(", ")}. Rekam ulang slot tersebut.`, "error");
+    if (failed.length) {
+      const names = failed.map(({ def }) => def.code).join(", ");
+      return setAlert(alertBox, `${errorMessage(err)} Rekam ulang ${names} sesuai teks panduan.`, "error");
+    }
   }
-  if (err?.retryable) {
-    // Hasil belum pasti: data dan key dipertahankan, kirim ulang memakai key yang sama.
-    return setAlert(alertBox, `${errorMessage(err)} Data Anda masih ada; tekan Simpan profil untuk mencoba lagi.`, "warn");
+  if (pending) {
+    return setAlert(alertBox, `${errorMessage(err)} Tekan Coba simpan lagi untuk mengirim pendaftaran yang sama.`, "warn");
   }
   setAlert(alertBox, errorMessage(err), "error");
 }
 
+async function loadPrompts() {
+  setAlert(promptsAlert, "Memuat teks panduan…", "info");
+  try {
+    const data = await request("/enrollments/prompts", { signal: AbortSignal.timeout(12_000) });
+    const templates = new Map(data.slots.map(({ code, template }) => [code, template]));
+    if (templates.size !== SLOTS.length || !SLOTS.every(({ code }) => typeof templates.get(code) === "string" && templates.get(code).length)) {
+      throw new Error("Enrollment prompts incomplete");
+    }
+    prompts = templates;
+    setAlert(promptsAlert, "");
+  } catch {
+    setAlert(promptsAlert, "Teks panduan belum tersedia.", "error", '<button type="button" class="btn btn-sm" id="retry-prompts">Muat ulang panduan</button>');
+    $("#retry-prompts").addEventListener("click", loadPrompts);
+  }
+  slots.forEach(({ def, ui, rec }) => renderSlot(def, ui, rec));
+}
+
 window.addEventListener("resize", () => slots.forEach((s) => renderSlot(s.def, s.ui, s.rec)));
 updateForm();
+loadPrompts();

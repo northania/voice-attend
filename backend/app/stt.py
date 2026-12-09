@@ -13,11 +13,11 @@ logger = logging.getLogger(__name__)
 
 
 def stt_unavailable() -> APIError:
-    return APIError(503, "STT_UNAVAILABLE", "Pemeriksaan kode belum tersedia.", retry_after=2)
+    return APIError(503, "STT_UNAVAILABLE", "Pemeriksaan ucapan belum tersedia.", retry_after=2)
 
 
 def stt_busy() -> APIError:
-    return APIError(503, "STT_BUSY", "Pemeriksaan kode sedang digunakan.", retry_after=2)
+    return APIError(503, "STT_BUSY", "Pemeriksaan ucapan sedang digunakan.", retry_after=2)
 
 
 class STTService:
@@ -57,20 +57,20 @@ class STTService:
             self._transcribe = await self._run(self._load, timeout=STARTUP_TIMEOUT)
         except Exception:
             self.status = "unavailable"
-            logger.warning("Inisialisasi pemeriksaan kode belum berhasil.")
+            logger.warning("Inisialisasi pemeriksaan ucapan belum berhasil.")
         else:
             self.status = "ready"
 
-    def _extract(self, samples):
-        return extract_code(self._transcribe(samples))
-
-    async def code(self, samples) -> str | None:
+    async def transcribe(self, samples) -> str:
         if self.status != "ready":
             raise stt_unavailable()
         try:
-            return await self._run(self._extract, samples, timeout=INFERENCE_TIMEOUT)
+            return await self._run(self._transcribe, samples, timeout=INFERENCE_TIMEOUT)
         except APIError:
             raise
         except Exception:
             # Never propagate the transcript or library exception to a response/log.
             raise stt_unavailable() from None
+
+    async def code(self, samples) -> str | None:
+        return extract_code(await self.transcribe(samples))

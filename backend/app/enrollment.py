@@ -15,6 +15,7 @@ from fastapi.responses import JSONResponse
 from .api import APIError, NO_STORE, pagination, validation_error
 from .audio import MAX_AUDIO_BYTES, SAMPLE_RATE, Samples, prepare_audio
 from .connections import storage_status
+from .enrollment_speech import PROMPTS, speech_issue, words
 from .enrollment_storage import upload_recording
 from .enrollment_store import EnrollmentStore, Recording, enrollment_unavailable
 from .model import ModelInferenceError, ModelUnavailable
@@ -61,6 +62,8 @@ async def read_enrollment(request: Request) -> EnrollmentForm:
     name = field_text(parts, "name").strip()
     if not 1 <= len(name) <= 60:
         raise validation_error("name")
+    if not words(name):
+        raise validation_error("name", "Nama harus memuat huruf atau angka yang dapat diucapkan.")
     nim = field_text(parts, "nim")
     if not re.fullmatch(r"[0-9]{10}", nim):
         raise validation_error("nim")
@@ -97,9 +100,14 @@ def encode_wav(samples: Samples, key: str, duration_ms: int) -> tuple[Recording,
 async def prepare_clips(form: EnrollmentForm):
     prepared = []
     issues = {}
-    for index, clip in enumerate(form.clips, start=1):
-        slot = f"K{index:02}"
-        samples, quality = await prepare_audio(clip)
+    for slot, clip in zip(PROMPTS, form.clips, strict=True):
+        try:
+            samples, quality = await prepare_audio(clip)
+        except APIError as error:
+            code = error.body["error_code"]
+            if code in {"AUDIO_UNREADABLE", "AUDIO_FORMAT_UNSUPPORTED"}:
+                raise APIError(error.status, code, error.body["message"], details={"slots": {slot: [code]}}) from None
+            raise
         if not quality.accepted:
             issues[slot] = quality.issues
         prepared.append((samples, quality.duration_ms))
@@ -121,8 +129,20 @@ async def save_enrollment(
         )
     await store.assert_new_nim(form.nim)
     prepared = await prepare_clips(form)
-    await store.renew(attempt)
+    issues = {}
+    for slot, (samples, _) in zip(PROMPTS, prepared, strict=True):
+        await store.renew(attempt)
+        transcript = await request.app.state.stt.transcribe(samples)
+        issue = speech_issue(slot, transcript)
+        if issue:
+            issues[slot] = [issue]
+    if issues:
+        raise APIError(
+            422, "AUDIO_SPEECH_MISMATCH", "Ucapan pada satu atau lebih rekaman belum sesuai panduan.",
+            details={"slots": issues},
+        )
 
+    await store.renew(attempt)
     try:
         vector = await request.app.state.model.voiceprint(tuple(samples for samples, _ in prepared))
     except (ModelUnavailable, ModelInferenceError):
@@ -173,7 +193,7 @@ async def enroll(request: Request) -> JSONResponse:
     try:
         result = await save_enrollment(request, store, attempt, form)
     except APIError as error:
-        if error.status >= 500:
+        if error.status >= 500 and error.body["error_code"] not in {"STT_BUSY", "STT_UNAVAILABLE"}:
             failure = enrollment_unavailable()
         elif error.body["error_code"] == "REQUEST_IN_PROGRESS":
             raise
@@ -185,6 +205,13 @@ async def enroll(request: Request) -> JSONResponse:
         raise failure from None
 
     return JSONResponse(result, status_code=201, headers=NO_STORE)
+
+
+@router.get("/enrollments/prompts")
+async def enrollment_prompts() -> JSONResponse:
+    return JSONResponse({"data": {"slots": [
+        {"code": code, "template": template} for code, template in PROMPTS.items()
+    ]}}, headers=NO_STORE)
 
 
 @router.get("/students")

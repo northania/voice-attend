@@ -159,6 +159,7 @@ const MESSAGES = {
   CONSENT_REQUIRED: "Persetujuan wajib diberikan sebelum menyimpan.",
   CONSENT_VERSION_MISMATCH: "Naskah persetujuan sudah diperbarui. Muat ulang halaman lalu setujui kembali.",
   AUDIO_QUALITY_FAILED: "Ada rekaman yang belum lolos pemeriksaan kualitas.",
+  AUDIO_SPEECH_MISMATCH: "Ucapan belum sesuai teks panduan.",
   AUDIO_UNREADABLE: "Audio tidak dapat dibaca. Coba rekam ulang atau unggah file lain.",
   AUDIO_TOO_LARGE: "Ukuran audio melebihi 20 MB.",
   AUDIO_FORMAT_UNSUPPORTED: "Format audio tidak didukung. Gunakan WAV, WebM, OGG, MP3, M4A, AAC, atau FLAC.",
@@ -183,8 +184,8 @@ const MESSAGES = {
   SERVICE_UNAVAILABLE: "Layanan sedang tidak tersedia. Coba lagi sebentar.",
   ENROLLMENT_UNAVAILABLE: "Pendaftaran belum dapat diproses. Data Anda masih tersimpan di halaman ini, coba lagi.",
   VERIFICATION_UNAVAILABLE: "Verifikasi belum terkonfirmasi. Coba kirim ulang rekaman yang sama.",
-  STT_BUSY: "Pemeriksaan kode sedang sibuk.",
-  STT_UNAVAILABLE: "Pemeriksaan kode belum tersedia.",
+  STT_BUSY: "Pemeriksaan ucapan sedang sibuk.",
+  STT_UNAVAILABLE: "Pemeriksaan ucapan belum tersedia.",
   REALTIME_UNAVAILABLE: "Pembaruan langsung belum tersedia.",
   INTERNAL_ERROR: "Terjadi kesalahan di server.",
 };
@@ -204,8 +205,16 @@ export const QUALITY_ISSUES = {
   CLIPPING: "Suara terlalu keras (pecah)",
   SPEECH_TOO_SHORT: "Ucapan terlalu singkat",
   DYNAMIC_RANGE_LOW: "Suara kurang jelas / terlalu datar",
+  AUDIO_UNREADABLE: "Audio tidak dapat dibaca",
+  AUDIO_FORMAT_UNSUPPORTED: "Format audio tidak didukung",
+};
+
+const SPEECH_ISSUES = {
+  SPEECH_EMPTY: "Ucapan tidak terbaca",
+  SPEECH_TEXT_MISMATCH: "Ucapan belum sesuai teks panduan",
+  SPEECH_NUMBERS_MISMATCH: "Baca angka satu sampai sepuluh secara berurutan",
 };
 
 export function issueText(code) {
-  return QUALITY_ISSUES[code] || code;
+  return QUALITY_ISSUES[code] || SPEECH_ISSUES[code] || code;
 }

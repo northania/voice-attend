@@ -31,13 +31,18 @@ SESSIONS = [
      "effective_end": "2099-04-01T02:00:00Z", "status": "active"}
     for i in (1, 2)
 ]
+ENROLLMENT_PROMPTS = [
+    {"code": "K01", "template": "Nama saya {name}, nomor induk mahasiswa saya {nim}."},
+    {"code": "K02", "template": "Panduan kalimat dari server."},
+    {"code": "K03", "template": "Satu, dua, tiga, empat, lima, enam, tujuh, delapan, sembilan, sepuluh."},
+]
 
 
-def audio_file():
+def audio_file(sample=0):
     data = io.BytesIO()
     with wave.open(data, "wb") as wav:
         wav.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
-        wav.writeframes(bytes(16000 * 2 * 3))
+        wav.writeframes(sample.to_bytes(2, "little", signed=True) * (16000 * 3))
     return {"name": "clip.wav", "mimeType": "audio/wav", "buffer": data.getvalue()}
 
 
@@ -126,6 +131,7 @@ class SpokenChallengeBrowserTests(unittest.TestCase):
         self.challenge_ids = {}
         self.expires = "2099-04-01T01:12:00Z"
         self.server_now = NOW
+        self.prompt_failures = 0
 
     def api(self, route):
         request = route.request
@@ -139,6 +145,11 @@ class SpokenChallengeBrowserTests(unittest.TestCase):
         if path == "/audio/quality":
             self.assertIn("audio", multipart(request))
             return success(route, {"accepted": True, "duration_ms": 3000, "issues": []})
+        if path == "/enrollments/prompts":
+            if self.prompt_failures:
+                self.prompt_failures -= 1
+                return failure(route, 503, "SERVICE_UNAVAILABLE")
+            return success(route, {"slots": ENROLLMENT_PROMPTS})
         if path.endswith("/spoken-challenges"):
             key = request.headers["idempotency-key"]
             self.issue_requests.append((path, key, request.post_data_json))
@@ -363,6 +374,69 @@ class SpokenChallengeBrowserTests(unittest.TestCase):
         self.assertEqual(set(form), {"name", "nim", "consent_accepted", "consent_version", "audio_1", "audio_2", "audio_3"})
         self.assertEqual(form["consent_version"], b"demo-v1")
         self.assertGreater(len(form["audio_1"]), 0)
+
+    def fill_enrollment_identity(self):
+        self.page.locator("#nama").fill(STUDENTS[0]["name"])
+        self.page.locator("#nim").fill(STUDENTS[0]["nim"])
+        self.page.locator("#consent").check()
+        expect(self.page.locator('[data-role="sentence"]').nth(1)).to_contain_text("Panduan kalimat dari server.")
+
+    def test_enrollment_prompt_retry_and_identity_change_keep_other_clips(self):
+        self.prompt_failures = 1
+        self.page.goto(f"{self.url}/daftar-suara.html")
+        first_slot = self.page.locator(".slot").first
+        expect(first_slot.locator('[data-role="rec"]')).to_be_disabled()
+        self.page.locator("#retry-prompts").click()
+        self.fill_enrollment_identity()
+        expect(first_slot.locator('[data-role="sentence"]')).to_contain_text("0 0 0 0 0 0 0 0 0 1")
+        for upload in self.page.locator("input[type=file]").all():
+            upload.set_input_files(audio_file())
+        expect(self.page.locator("#done-count")).to_have_text("3")
+        self.page.locator("#nim").fill(STUDENTS[1]["nim"])
+        expect(first_slot.locator('[data-role="msg"]')).to_contain_text("Belum ada rekaman")
+        expect(self.page.locator("#done-count")).to_have_text("2")
+        expect(self.page.locator("#submit")).to_be_disabled()
+
+    def test_enrollment_replaces_failed_slot_then_retries_identical_payload(self):
+        attempts = []
+
+        def enroll(route, path):
+            self.assertEqual(path, "/enrollments")
+            attempts.append((route.request.headers["idempotency-key"], multipart(route.request)))
+            if len(attempts) == 1:
+                return route.fulfill(status=422, json={"error": {"error_code": "AUDIO_SPEECH_MISMATCH",
+                    "details": {"slots": {"K02": ["SPEECH_TEXT_MISMATCH"]}}}})
+            if len(attempts) <= 4:
+                return failure(route, 503, "STT_UNAVAILABLE")
+            return success(route, {"student": STUDENTS[0]}, 201)
+
+        self.extra_api = enroll
+        self.page.goto(f"{self.url}/daftar-suara.html")
+        self.fill_enrollment_identity()
+        uploads = self.page.locator("input[type=file]")
+        for index, upload in enumerate(uploads.all()):
+            upload.set_input_files(audio_file(index))
+        submit = self.page.locator("#submit")
+        submit.click()
+        expect(self.page.locator("#form-alert")).to_contain_text("Rekam ulang K02")
+        expect(self.page.locator('[data-role="msg"]').nth(1)).to_contain_text("Ucapan belum sesuai teks panduan")
+        expect(self.page.locator("#done-count")).to_have_text("2")
+        expect(self.page.locator("#done")).to_be_hidden()
+        expect(submit).to_be_disabled()
+        uploads.nth(1).set_input_files(audio_file(50))
+        submit.click()
+        expect(submit).to_have_text("Coba simpan lagi")
+        expect(uploads.nth(1)).to_be_disabled()
+        expect(self.page.locator("#nama")).to_be_disabled()
+        expect(self.page.locator("#done")).to_be_hidden()
+        submit.click()
+        expect(self.page.locator("#done")).to_be_visible()
+        (first_key, first_form), (new_key, new_form), *_ = attempts
+        self.assertNotEqual(first_key, new_key)
+        self.assertNotEqual(first_form["audio_2"], new_form["audio_2"])
+        self.assertEqual({k: v for k, v in first_form.items() if k != "audio_2"},
+                         {k: v for k, v in new_form.items() if k != "audio_2"})
+        self.assertEqual(attempts[1:], [attempts[1]] * 4)
 
     def test_lecturer_history_correction_csv_and_sse_refetch(self):
         report_path = f'/admin/sessions/{SESSIONS[0]["id"]}/report'

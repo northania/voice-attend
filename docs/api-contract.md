@@ -99,13 +99,23 @@ curl -F "audio=@contoh.wav" http://127.0.0.1:8000/api/v1/audio/quality
 {"data":{"accepted":false,"duration_ms":900,"issues":["DURATION_OUT_OF_RANGE","VOLUME_TOO_LOW","SPEECH_TOO_SHORT","DYNAMIC_RANGE_LOW"]}}
 ```
 
+### GET /enrollments/prompts
+
+Mengembalikan teks panduan dari backend tanpa autentikasi atau parameter. Frontend mengganti `{name}` dan `{nim}` pada K01 dari formulir. NIM ditampilkan per digit agar nol awal tetap terlihat. Endpoint tidak memerlukan kesiapan database, Storage, atau STT.
+
+**200** dengan `Cache-Control: no-store`.
+
+```json
+{"data":{"slots":[{"code":"K01","template":"Nama saya {name}, nomor induk mahasiswa saya {nim}."},{"code":"K02","template":"Saya mengikuti mata kuliah Deep Learning dan hadir di kelas hari ini."},{"code":"K03","template":"Satu, dua, tiga, empat, lima, enam, tujuh, delapan, sembilan, sepuluh."}]}}
+```
+
 ### POST /enrollments
 
 Mendaftarkan profil suara baru. Tanpa parameter atau autentikasi. Wajib multipart dan `Idempotency-Key`.
 
 | Field wajib | Nilai |
 | --- | --- |
-| `name` | String UTF-8 1–60 karakter setelah trim, tanpa NUL. |
+| `name` | String UTF-8 1–60 karakter setelah trim, tanpa NUL dan memuat setidaknya satu huruf atau angka setelah normalisasi. |
 | `nim` | String tepat 10 digit ASCII, tanpa spasi. |
 | `consent_accepted` | Teks literal `true`. |
 | `consent_version` | Teks `demo-v1`. |
@@ -125,9 +135,15 @@ curl -H "Idempotency-Key: 40000000-0000-4000-8000-000000000001" -F "name=Peserta
 {"data":{"student":{"id":"10000000-0000-4000-8000-000000000001","nim":"0123456789","name":"Peserta Demo"},"registered_at":"2099-04-01T00:45:00Z"}}
 ```
 
-Galat mengikuti aturan [upload](#pagination-dan-upload) dan [idempotensi](#retry-dan-operasi-tulis), ditambah **409** `NIM_ALREADY_EXISTS` atau `CONSENT_VERSION_MISMATCH`, **422** `CONSENT_REQUIRED` (juga berlaku untuk consent yang tidak dikirim) atau `AUDIO_QUALITY_FAILED` (`details.slots` memetakan slot yang gagal ke daftar isu), dan **503** `ENROLLMENT_UNAVAILABLE` untuk decoder, model, database atau Storage yang tidak dapat menyelesaikan atau mengonfirmasi operasi.
+Galat mengikuti aturan [upload](#pagination-dan-upload) dan [idempotensi](#retry-dan-operasi-tulis), ditambah **409** `NIM_ALREADY_EXISTS` atau `CONSENT_VERSION_MISMATCH`, dan **422** `CONSENT_REQUIRED` untuk consent yang hilang atau ditolak. `AUDIO_QUALITY_FAILED` (422), `AUDIO_UNREADABLE` (422), `AUDIO_FORMAT_UNSUPPORTED` (415), dan `AUDIO_SPEECH_MISMATCH` (422) memakai `details.slots`, dengan nama `K01`, `K02`, atau `K03` dan daftar alasan. Pada format tidak didukung atau audio tidak terbaca, respons menunjuk klip pertama yang gagal didekode. **503** `STT_BUSY` atau `STT_UNAVAILABLE` mengindikasikan gangguan sementara STT dan membawa `Retry-After`. **503** `ENROLLMENT_UNAVAILABLE` melaporkan decoder, ECAPA, database, atau Storage yang belum dapat menyelesaikan atau mengonfirmasi operasi.
 
-Database menyimpan mahasiswa, consent, profil dan metadata. Tiga rekaman hasil dekode disimpan sebagai WAV PCM16 mono 16 kHz di bucket privat. Backend menjurnal unggahan yang belum terkonfirmasi untuk cleanup, sehingga keberadaan objek sementara tidak membuktikan enrollment sukses. Retry key yang sama tidak menambah profil yang telah sukses. Request bersamaan dengan NIM sama tetap tunduk pada keunikan NIM. Setelah commit, backend mengirim invalidasi mahasiswa dan rekap sesi yang aktif pada waktu pendaftaran.
+```json
+{"error":{"error_code":"AUDIO_SPEECH_MISMATCH","message":"Ucapan pada satu atau lebih rekaman belum sesuai panduan.","details":{"slots":{"K02":["SPEECH_TEXT_MISMATCH"]}}}}
+```
+
+Alasan isi ucapan yang mungkin adalah `SPEECH_EMPTY`, `SPEECH_TEXT_MISMATCH`, dan `SPEECH_NUMBERS_MISMATCH`. K01 memeriksa urutan **Nama saya** lalu **nomor induk mahasiswa saya**, dengan isian ucapan di antara keduanya dan setelah frasa kedua. Bagian isian bebas dari pembandingan dengan data formulir. Pemeriksaan ini memastikan adanya isian ucapan dan tidak memverifikasi identitas. K02 memeriksa kalimat mata kuliah dan frasa `Deep Learning`. K03 mengharuskan urutan satu sampai sepuluh. [Aturan pencocokan](enrollment-testing.md#cara-backend-mencocokkan-ucapan)
+
+Backend menjalankan seluruh pemeriksaan kualitas sebelum Whisper. Ketiga ucapan harus cocok sebelum pembentukan voiceprint, staging Storage, atau finalisasi mahasiswa. Backend membandingkan teks ekspektasi setelah transkripsi. Klien tidak mengirim teks ekspektasi atau transkrip. Transkrip tidak masuk respons, database, atau log. Database menyimpan mahasiswa, consent, profil, dan metadata. Storage menyimpan tiga klip WAV PCM16 mono 16 kHz di bucket privat. Jurnal Storage dan keunikan NIM tetap berlaku. Hasil terminal dapat diputar ulang dengan payload dan key yang sama. Gunakan key baru jika mengganti klip. Setelah commit, backend mengirim invalidasi mahasiswa dan rekap sesi yang aktif.
 
 ### GET /students
 

@@ -8,6 +8,7 @@ import os
 import secrets
 import unittest
 import wave
+from itertools import cycle
 from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
@@ -23,8 +24,9 @@ from app.enrollment_storage import OBJECT_ROOT, sweep_operation
 from app.enrollment_store import EnrollmentStore, SCOPE, enrollment_unavailable
 from app.main import create_app
 from app.model import MODEL_REVISION, PIPELINE_VERSION
+from app.stt import stt_unavailable
 from test_audio import synthetic_samples, wav_bytes
-from test_enrollment import FILES, FORM, PASSED, PATH
+from test_enrollment import FILES, FORM, PASSED, PATH, fixture_transcripts
 from test_realtime import subscribe, wait_for_signal
 
 PORT = os.environ.get("VOICEATTEND_TEST_PG_PORT")
@@ -63,6 +65,8 @@ class EnrollmentPostgresTests(unittest.IsolatedAsyncioTestCase):
             transport=httpx.ASGITransport(app=self.app), base_url="http://test",
         ))
         self.form = FORM | {"nim": f"{secrets.randbelow(10**10):010}"}
+        self.app.state.stt = AsyncMock()
+        self.app.state.stt.transcribe.side_effect = cycle(fixture_transcripts(self.form))
 
     async def storage_request(self, request):
         path = request.url.path
@@ -109,6 +113,59 @@ class EnrollmentPostgresTests(unittest.IsolatedAsyncioTestCase):
                 (SCOPE, key),
             )
             return await cursor.fetchone()
+
+    async def test_speech_rejection_replays_without_objects_and_replacement_needs_new_key(self):
+        key = uuid4()
+        transcripts = fixture_transcripts(self.form)
+        self.app.state.stt.transcribe.side_effect = [transcripts[0], "kata lain yang tidak sesuai", transcripts[2]]
+        rejection = await self.post(key)
+        self.assertEqual(rejection.status_code, 422)
+        self.assertEqual(rejection.json()["error"]["error_code"], "AUDIO_SPEECH_MISMATCH")
+        self.assertEqual(rejection.json()["error"]["details"], {"slots": {"K02": ["SPEECH_TEXT_MISMATCH"]}})
+        op_id, state, _, cleanup_keys = await self.operation(key)
+        self.assertEqual((state, cleanup_keys), ("done", []))
+        self.assertEqual((self.uploads, self.objects), (0, {}))
+        self.app.state.model.voiceprint.assert_not_awaited()
+        async with self.db.connection() as db:
+            cursor = await db.execute(
+                """
+                SELECT (SELECT count(*) FROM voiceattend.students WHERE nim = %s),
+                       (SELECT count(*) FROM voiceattend.voice_profiles p JOIN voiceattend.students s
+                           ON s.id = p.student_id WHERE s.nim = %s),
+                       (SELECT count(*) FROM voiceattend.enrollment_recordings WHERE operation_id = %s)
+                """, (self.form["nim"], self.form["nim"], op_id),
+            )
+            self.assertEqual(await cursor.fetchone(), (0, 0, 0))
+
+        self.assertEqual((await self.post(key)).json(), rejection.json())
+        self.assertEqual(self.app.state.stt.transcribe.await_count, 3)
+        replacement = [FILES[0], ("audio_2", ("replacement.wav", b"new recording")), FILES[2]]
+        changed = await self.post(key, files=replacement)
+        self.assertEqual(changed.json()["error"]["error_code"], "IDEMPOTENCY_KEY_REUSED")
+        self.app.state.stt.transcribe.side_effect = transcripts
+        success = await self.post(files=replacement)
+        self.assertEqual(success.status_code, 201, success.json())
+        self.assertEqual((self.uploads, len(self.objects)), (3, 3))
+
+    async def test_stt_outage_then_same_operation_succeeds_without_duplicate_upload(self):
+        key = uuid4()
+        self.app.state.stt.transcribe.side_effect = stt_unavailable()
+        first = await self.post(key)
+        self.assertEqual(first.status_code, 503)
+        self.assertEqual(first.json()["error"]["error_code"], "STT_UNAVAILABLE")
+        self.assertEqual((await self.operation(key))[1:], ("retryable", 1, []))
+        self.assertEqual((self.uploads, self.objects), (0, {}))
+        self.assertEqual((await self.students(q=self.form["nim"]))["items"], [])
+        transcripts = fixture_transcripts(self.form)
+        transcripts[0] = "Nama saya Zyraqh Van Quill, nomor induk mahasiswa saya dua sembilan."
+        self.app.state.stt.transcribe.side_effect = transcripts
+        success = await self.post(key)
+        self.assertEqual(success.status_code, 201, success.json())
+        self.assertEqual(success.json()["data"]["student"]["name"], self.form["name"])
+        self.assertEqual(success.json()["data"]["student"]["nim"], self.form["nim"])
+        self.assertEqual((await self.operation(key))[2], 2)
+        self.assertEqual((await self.post(key)).json(), success.json())
+        self.assertEqual((self.uploads, len(self.objects)), (3, 3))
 
     async def test_success_persists_metadata_and_replays_without_writes(self):
         subscriber = await subscribe(self.app.state.events)
